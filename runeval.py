@@ -33,7 +33,7 @@ def load_policy_net(path, core):
         net.load_state_dict(ckpt["policy"])
     except (RuntimeError, ValueError) as e:
         raise SystemExit(f"{path} does not fit a network with {core.obs_dim} inputs and {core.n_actions} actions. "
-                         "Pass --trading if (and only if) it was trained with trading=True.") from e
+                         "Pass --trading and --need-features if (and only if) it was trained with them.") from e
     net.eval()
     return net, ckpt["iteration"]
 
@@ -43,12 +43,13 @@ def main():
     parser.add_argument("--seats", nargs="+", default=["this", "random", "random", "random"])
     parser.add_argument("--games", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
-    # These two must match the CatanConfig the checkpoints were trained with.
+    # These must match the CatanConfig the checkpoints were trained with.
     parser.add_argument("--trading", action="store_true")
     parser.add_argument("--max-offers", type=int, default=CONFIG.max_offers_per_turn)
+    parser.add_argument("--need-features", action="store_true")
     args = parser.parse_args()
 
-    config = dataclasses.replace(CONFIG, trading=args.trading, max_offers_per_turn=args.max_offers)
+    config = dataclasses.replace(CONFIG, trading=args.trading, max_offers_per_turn=args.max_offers, need_features=args.need_features)
     core = CatanCore(config)
     n = core.n_agents
     if len(args.seats) != n:

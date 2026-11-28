@@ -3,11 +3,14 @@ import functools
 import numpy as np
 import pytest
 import torch
+from tensordict import TensorDict
 from torchrl.collectors import Collector
 from torchrl.envs import check_env_specs
+from torchrl.modules import MultiAgentMLP
 from torchrl.envs.utils import step_mdp
 
-from catanatron.models.enums import ActionType
+from catanatron.models.enums import RESOURCES, ActionType
+from catanatron.state_functions import get_player_freqdeck
 from catan_env import (ACTION, ACTION_MASK, ACTIVE, OBS, REWARD, CatanConfig, CatanCore, IllegalActionError,
                        _masked_random_policy, make_env)
 from evaluate import play_match, random_policy
@@ -91,7 +94,6 @@ def test_illegal_actions_raise():
         core.apply(game, agent, next(i for i in range(core.n_actions) if i not in legal))
 
 
-# --------------------------------------------------------------------- env
 @pytest.mark.parametrize("config", CONFIGS, ids=IDS)
 def test_specs_and_full_game(config):
     env = make_env(seed=1, **vars(config))
@@ -204,3 +206,114 @@ def test_trade_reward_only_pays_the_two_traders(name, kwargs):
         else:
             assert not rewards.any()
     assert trades > 0 and paid
+
+
+def test_value_reward_adds_up_to_score():
+    reward_fn = make_reward_fn("value", win=0, loss=0, truncation=0)
+    core = CatanCore(reward_fn=reward_fn)
+    rng, game, total = np.random.default_rng(0), core.new_game(0), np.zeros(4)
+    start = np.array([reward_fn.points(game, c) for c in core.colors])
+    while not core.is_over(game):
+        action = core.apply(game, core.current_agent(game), int(rng.choice(core.legal_indices(game))))
+        rewards = core.rewards(game)
+        if action.action_type in (ActionType.BUILD_SETTLEMENT, ActionType.BUILD_CITY):
+            assert rewards[core.colors.index(action.color)] > 0  # spending cards never outweighs the build
+        total += rewards
+    final = np.array([reward_fn.points(game, c) for c in core.colors])
+    assert np.allclose(total, (final - start) / 1000, atol=1e-3)
+
+
+# ---------------------------------------------------------------- advantage
+def test_need_features():
+    plain, core = CatanCore(CatanConfig(trading=True)), CatanCore(CatanConfig(trading=True, need_features=True))
+    assert core.obs_dim == plain.obs_dim + 15
+    rng = np.random.default_rng(1)
+    game = core.new_game(1)
+    for _ in range(200):
+        core.apply(game, core.current_agent(game), int(rng.choice(core.legal_indices(game))))
+    for agent in range(4):
+        obs = core.observation(game, agent)
+        assert np.array_equal(obs[:plain.obs_dim], plain.observation(game, agent))
+        need = dict(zip(core.feature_names[plain.obs_dim:], obs[plain.obs_dim:]))
+        color = core.colors[agent]
+        reward = make_reward_fn("simple")
+        assert sum(need[f"NEED_PRODUCTION_{r}"] for r in RESOURCES) == pytest.approx(10 * reward.production(game, color))
+        hand = dict(zip(RESOURCES, get_player_freqdeck(game.state, color)))
+        assert need["NEED_CITY_ORE"] == max(3 - hand["ORE"], 0) and need["NEED_CITY_WOOD"] == 0
+        assert need["NEED_SETTLEMENT_WOOD"] == max(1 - hand["WOOD"], 0)
+
+
+def test_trade_need_reward_pays_cards_of_unproduced_resources():
+    from rewardfn import needed_cards, produced
+    from catanatron.models.enums import Action
+    core = CatanCore(CatanConfig(trading=True), reward_fn=make_reward_fn("simple", trade_need_weight=0.5))
+    rng = np.random.default_rng(2)
+    game = core.new_game(2)
+    while game.state.is_initial_build_phase:
+        core.apply(game, core.current_agent(game), int(rng.choice(core.legal_indices(game))))
+    a, b = core.colors[0], core.colors[1]
+    lack_a = [r for r in RESOURCES if r not in produced(game, a)]
+    have_a = [r for r in RESOURCES if r in produced(game, a)]
+    assert lack_a and have_a
+    value = [0] * 10
+    value[RESOURCES.index(have_a[0])] = 2  # a gives 2 of something it produces
+    value[5 + RESOURCES.index(lack_a[0])] = 1  # for 1 it doesn't
+    gains = needed_cards(game, Action(a, ActionType.CONFIRM_TRADE, (*value, b)))
+    assert gains[a] == 1.0
+    assert gains[b] == (2.0 if have_a[0] not in produced(game, b) else 0.0) - (lack_a[0] not in produced(game, b))
+    bank = needed_cards(game, Action(a, ActionType.MARITIME_TRADE, (have_a[0],) * 4 + (lack_a[0],)))
+    assert bank == {a: 1.0}
+    assert needed_cards(game, Action(a, ActionType.END_TURN, None)) == {}
+    # over a game, the reward (with every other part off) adds up to those trade gains
+    reward = make_reward_fn("simple", vp_weight=0, win=0, loss=0, truncation=0, trade_need_weight=0.5)
+    reward.reset(core, game)
+    reward.records_seen = k = len(game.state.action_records)
+    total, expected = np.zeros(4), np.zeros(4)
+    for _ in range(2000):
+        if core.is_over(game):
+            break
+        core.apply(game, core.current_agent(game), int(rng.choice(core.legal_indices(game))))
+        for record in game.state.action_records[k:]:
+            for color, cards in needed_cards(game, record.action).items():
+                expected[core.colors.index(color)] += 0.5 * cards
+        k = len(game.state.action_records)
+        total += reward(core, game)
+    assert np.abs(expected).sum() > 0 and np.allclose(total, expected)
+
+
+def test_kl_to_reference_is_zero_for_the_same_policy_and_positive_after_a_change():
+    import copy
+    from tensordict import TensorDict
+    from train import kl_to_reference
+    net = torch.nn.Linear(4, 3)
+    ref = copy.deepcopy(net).requires_grad_(False)
+    legal = torch.tensor([[[True, True, False], [True, True, True]]])  # 1 step, 2 agents
+    data = TensorDict({("agents", "observation"): torch.randn(1, 2, 4), ("agents", "action_mask"): legal,
+                       ("agents", "mask"): torch.tensor([[True, False]])}, batch_size=[1])
+    assert kl_to_reference(data, net, ref).item() == pytest.approx(0.0, abs=1e-7)
+    with torch.no_grad():
+        net.bias += torch.tensor([1.0, -1.0, 5.0])  # the illegal move's change must not count
+    kl = kl_to_reference(data, net, ref)
+    assert kl.item() > 0
+    kl.backward()
+    assert net.weight.grad is not None
+
+
+def test_bc_weight_stays_during_warmup_then_decays():
+    from train import bc_weight_at
+    assert bc_weight_at(0, 0.2, 0.995, 50) == bc_weight_at(50, 0.2, 0.995, 50) == 0.2
+    assert bc_weight_at(150, 0.2, 0.995, 50) == pytest.approx(0.2 * 0.995 ** 100)
+    assert bc_weight_at(400, 0.2, 1.0, 50) == 0.2  # default: no decay
+
+
+def test_imitation_resume_loads_the_checkpoint(tmp_path):
+    import train_imitation_learning as il
+    il.train(rounds=1, games=1, keep=1, epochs=1, trading=False, ckpt_dir=str(tmp_path / "a"))
+    first = torch.load(tmp_path / "a" / "iter_0000.pt", weights_only=False)
+    il.train(rounds=1, games=1, keep=1, epochs=1, lr=0.0, trading=False, ckpt_dir=str(tmp_path / "b"),
+             resume=str(tmp_path / "a" / "iter_0000.pt"))  # lr 0: weights stay as loaded
+    second = torch.load(tmp_path / "b" / "iter_0000.pt", weights_only=False)
+    for part in ("policy", "critic"):
+        for k, v in first[part].items():
+            assert torch.equal(v, second[part][k])
+    assert second["resume"].endswith("iter_0000.pt")

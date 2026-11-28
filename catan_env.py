@@ -63,7 +63,8 @@ from torchrl.envs import EnvBase
 from catanatron.features import create_sample, get_feature_ordering
 from catanatron.game import Game
 from catanatron.gym.envs.action_space import get_action_array
-from catanatron.models.enums import RESOURCES, Action, ActionPrompt, ActionType
+from catanatron.models.decks import CITY_COST_FREQDECK, SETTLEMENT_COST_FREQDECK
+from catanatron.models.enums import CITY, RESOURCES, Action, ActionPrompt, ActionType
 from catanatron.models.map import build_map
 from catanatron.models.player import Color, Player, RandomPlayer
 from catanatron.players.minimax import AlphaBetaPlayer
@@ -105,6 +106,7 @@ class CatanConfig:
     dev_cards: bool = False
     trading: bool = False  # player-to-player trades
     max_offers_per_turn: int = 1  # only used when trading=True; 0 = nobody may offer
+    need_features: bool = False  # add my cards per roll of each resource and the cards I lack for a settlement / city
 
     def __post_init__(self):
         if not 2 <= self.num_players <= 4:
@@ -167,6 +169,8 @@ class CatanCore:
         base_features = list(get_feature_ordering(self.n_agents, config.map_type))
         self._pick_features = operator.itemgetter(*base_features)
         self.feature_names = base_features + (self._trade_feature_names() if config.trading else [])
+        if config.need_features:
+            self.feature_names += [f"NEED_{k}_{r}" for k in ("PRODUCTION", "SETTLEMENT", "CITY") for r in RESOURCES]
         self.obs_dim = len(self.feature_names)
         if config.trading:
             offers = [(i, v) for i, (t, v) in enumerate(self.action_table) if t == ActionType.OFFER_TRADE]
@@ -227,11 +231,28 @@ class CatanCore:
 
     def observation(self, game: Game, agent: int) -> np.ndarray:
         """Catanatron's features from this agent's point of view (opponents' hands hidden),
-        plus trade features when trading is on."""
+        plus trade features when trading is on and need features when those are on."""
         base = np.array(self._pick_features(create_sample(game, self.colors[agent])), dtype=np.float32)
-        if not self.config.trading:
-            return base
-        return np.concatenate([base, self._trade_features(game, agent)])
+        parts = [base]
+        if self.config.trading:
+            parts.append(self._trade_features(game, agent))
+        if self.config.need_features:
+            parts.append(self._need_features(game, agent))
+        return np.concatenate(parts) if len(parts) > 1 else base
+
+    def _need_features(self, game: Game, agent: int) -> np.ndarray:
+        """My expected cards per roll of each resource (x10, so typical values are 0.3-1.4), then the cards of each resource I
+        still lack for a settlement and for a city."""
+        state, me = game.state, self.colors[agent]
+        node_production = state.board.map.node_production
+        production = np.zeros(len(RESOURCES), dtype=np.float32)
+        for node, (color, building) in state.board.buildings.items():
+            if color == me:
+                production += [(2 if building == CITY else 1) * 10 * node_production[node].get(r, 0) for r in RESOURCES]
+        hand = np.array(get_player_freqdeck(state, me), dtype=np.float32)
+        lack = [np.maximum(np.array(cost, dtype=np.float32) - hand, 0)
+                for cost in (SETTLEMENT_COST_FREQDECK, CITY_COST_FREQDECK)]
+        return np.concatenate([production, *lack])
 
     def _trade_features(self, game: Game, agent: int) -> np.ndarray:
         state, me, n = game.state, self.colors[agent], self.n_agents

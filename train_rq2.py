@@ -42,6 +42,9 @@ Checkpoints use train.py's format ("policy" with one network per agent, also for
     python train_rq2.py --exchange distill    --every 10 --beta 1.0  --seed 0 --out results/rq2/runs/distill_s0
     python train_rq2.py --exchange shared     --seed 0 --out results/rq2/runs/shared_s0
 
+Add --resume CKPT (a train.py checkpoint, e.g. the baseline) to start every agent from the same trained policy and
+critic instead of from scratch; --lr 1e-4 is safer then (a resumed policy loses ground at 3e-4).
+
 Run with PYTHONHASHSEED=0 (run_rq2.sh does) for reproducible games: Catanatron's
 move order depends on Python's per-process string hashing.
 """
@@ -227,6 +230,12 @@ def export_policy(net, shared: bool, n_agents: int) -> dict:
     return sd
 
 
+def import_policy(sd: dict, shared: bool) -> dict:
+    """A train.py-format policy for this run's network. A shared network takes agent 0's weights (averaging
+    four different networks' weights would not give a working policy)."""
+    return {k: v[0] for k, v in sd.items()} if shared else sd
+
+
 # ------------------------------------------------------------------ training
 def train(args):
     torch.manual_seed(args.seed)
@@ -238,7 +247,7 @@ def train(args):
     with open(os.path.join(args.out, "args.json"), "w") as f:
         json.dump(vars(args), f, indent=1)
 
-    num_epochs, minibatch_size, lr, max_grad_norm = 10, min(400, args.frames), 3e-4, 1.0
+    num_epochs, minibatch_size, lr, max_grad_norm = 10, min(400, args.frames), args.lr, 1.0
     clip_epsilon, gamma, lmbda, entropy_eps = 0.2, 0.999, 0.9, 0.01
     set_composite_lp_aggregate(False).set()
 
@@ -261,6 +270,10 @@ def train(args):
                                centralised=False, share_params=True, device=device, depth=2,
                                num_cells=256, activation_class=torch.nn.Tanh)
     critic = TensorDictModule(critic_net, in_keys=[OBS], out_keys=[("agents", "state_value")])
+    if args.resume:  # every condition starts from the same trained checkpoint (train.py or train_rq2.py format)
+        ckpt = torch.load(args.resume, map_location=device)
+        policy_net.load_state_dict(import_policy(ckpt["policy"], shared))
+        critic_net.load_state_dict(ckpt["critic"])
 
     collector = Collector(env, policy, device=device, storing_device=device, frames_per_batch=args.frames,
                           total_frames=args.frames * args.iters, auto_register_policy_transforms=True)
@@ -390,6 +403,8 @@ def parse_args(argv=None):
     p.add_argument("--reward", default="simple")
     p.add_argument("--trading", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--save-every", type=int, default=10)
+    p.add_argument("--resume", help="checkpoint to start every agent from, e.g. the baseline; same --trading setting")
+    p.add_argument("--lr", type=float, default=3e-4, help="Adam learning rate (1e-4 is safer when resuming)")
     p.add_argument("--threads", type=int, default=None, help="torch threads (set when running several jobs)")
     p.add_argument("--out", required=True)
     return p.parse_args(argv)
