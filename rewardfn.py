@@ -215,9 +215,46 @@ class SimpleCatanReward:
         return rewards
 
 
+class TradeUtilityReward(SimpleCatanReward):
+    """SimpleCatanReward plus a shaping bonus for useful trades.
+
+    When a trade completes (CONFIRM_TRADE), each side gets
+        trade_weight * (hand_utility(hand after) - hand_utility(hand before))
+    where hand_utility counts the builds the hand pays for (settlement / city 1.0,
+    road 0.25) plus partial credit toward the next one. A trade that turns
+    useless cards into a city is rewarded; giving away what you needed is
+    penalised. Everything else (VP deltas, win / loss / truncation) is exactly
+    SimpleCatanReward, so comparing "simple" vs "simple_trade" isolates the bonus.
+
+    Each completed trade is paid once, even if the reward is evaluated again
+    before another action is played."""
+
+    def __init__(self, trade_weight=0.05, seven_penalty=0.0, **kwargs):
+        super().__init__(**kwargs)
+        self.trade_weight = trade_weight
+        self.seven_penalty = seven_penalty
+
+    def reset(self, core, game):
+        super().reset(core, game)
+        self._paid_upto = len(game.state.action_records)
+
+    def __call__(self, core, game):
+        rewards = super().__call__(core, game)
+        records = game.state.action_records
+        if self.trade_weight and len(records) > self._paid_upto:
+            # look at every action since the last call (forced rejects can follow a confirm)
+            for record in records[self._paid_upto:]:
+                if record.action.action_type == ActionType.CONFIRM_TRADE:
+                    for color, gain in trade_gains(game, record.action, self.seven_penalty).items():
+                        rewards[core.colors.index(color)] += self.trade_weight * gain
+            self._paid_upto = len(records)
+        return rewards
+
+
 REWARD_FUNCTIONS = {
     "initial": InitialRewardFunction,
     "simple": SimpleCatanReward,
+    "simple_trade": TradeUtilityReward,
 }
 
 def make_reward_fn(name="initial", **kwargs):
