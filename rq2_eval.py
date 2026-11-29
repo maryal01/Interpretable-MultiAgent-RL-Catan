@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 
 FIELDS = ["run", "condition", "seed", "iteration", "frames", "agent", "opponent", "games",
-          "wins", "win_rate", "mean_rounds", "truncated"]
+          "wins", "win_rate", "mean_rounds", "truncated", "final_vp"]
 
 
 def condition_label(a: dict) -> str:
@@ -75,15 +75,23 @@ def eval_task(task):
     net, _ = load_policy_net(str(path), core)
     torch.manual_seed(seed)
     rows = []
+    # --opponent is one bot for all other seats ("value"), or a comma list filling them in order
+    # ("value,random,random": one value bot and two random bots around the agent)
+    bots = opponent.split(",")
+    if len(bots) == 1:
+        bots = bots * (core.n_agents - 1)
+    if len(bots) != core.n_agents - 1:
+        raise ValueError(f"--opponent {opponent!r}: give 1 or {core.n_agents - 1} bots")
     for k in range(core.n_agents):
-        seats = [opponent] * core.n_agents
-        seats[k] = make_policy(net, k, core.n_agents, deterministic=greedy)
+        seats = list(bots)
+        seats.insert(k, make_policy(net, k, core.n_agents, deterministic=greedy))
         res = play_match(seats, games, config, seed=seed)
         rows.append({
             "run": Path(run).name, "condition": condition_label(a), "seed": a["seed"], "iteration": it,
             "frames": (it + 1) * a["frames"], "agent": k, "opponent": opponent, "games": games,
             "wins": int(res.wins[k]), "win_rate": float(res.win_rates[k]),
             "mean_rounds": res.mean_turns / core.n_agents, "truncated": res.truncated,
+            "final_vp": float(res.mean_final_vps[k]),
         })
     return rows
 
@@ -107,8 +115,12 @@ def cmd_eval(args):
     print(f"{len(tasks)} checkpoints to evaluate ({len(done)} already in {args.csv})")
     Path(args.csv).parent.mkdir(parents=True, exist_ok=True)
     new = not os.path.exists(args.csv)
+    fields = FIELDS
+    if not new:   # older CSVs have no final_vp column: keep their header, drop the extra field
+        with open(args.csv) as f:
+            fields = next(csv.reader(f))
     with open(args.csv, "a", newline="") as f, Pool(args.workers) as pool:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         if new:
             w.writeheader()
         for n, rows in enumerate(pool.imap_unordered(eval_task, tasks), 1):
@@ -137,7 +149,7 @@ def cmd_summary(args):
     curve = defaultdict(lambda: defaultdict(list))   # run -> iteration -> agent win rates
     cond_of = {}
     for r in rows:
-        curve[r["run"]][int(r["iteration"])].append(float(r["win_rate"]))
+        curve[r["run"]][int(r["iteration"])].append(float(r[args.metric]))
         cond_of[r["run"]] = r["condition"]
 
     per_run = {}
@@ -160,7 +172,8 @@ def cmd_summary(args):
         conds[cond_of[run]].append(s)
     order = sorted(conds, key=lambda c: (c != "none", c != "shared", c))
 
-    print(f"opponent={args.opponent}, threshold={args.threshold:.2f}, values = mean ± 95% CI over seeds\n")
+    print(f"opponent={args.opponent}, metric={args.metric}, threshold={args.threshold:.2f}, "
+          f"values = mean ± 95% CI over seeds\n")
     cols = [("auc", 3, 17), ("final", 3, 17), ("iters_to_thr", 0, 17), ("reached", None, 9),
             ("js_final", 4, 19), ("spread_final", 3, 17)]
     print(f"{'condition':<26}{'seeds':>6}" + "".join(f"{k:>{w}}" for k, _, w in cols))
@@ -178,7 +191,7 @@ def cmd_summary(args):
         print(line)
     print("(iters_to_thr: -1 means already at the threshold before training)")
 
-    print("\nlearning curve: mean win rate (4 agents, averaged over seeds)")
+    print(f"\nlearning curve: mean {args.metric} (4 agents, averaged over seeds)")
     all_its = sorted({i for s in per_run.values() for i in s["its"]})
     print(f"{'condition':<26}" + "".join(f"{('init' if i < 0 else i):>7}" for i in all_its))
     for c in order:
@@ -202,7 +215,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("eval")
-    e.add_argument("runs", nargs="+", help="run directories written by train_rq2.py")
+    e.add_argument("runs", nargs="*", help="run directories written by train_rq2.py (none: nothing to do)")
     e.add_argument("--every", type=int, default=20)
     e.add_argument("--games", type=int, default=40)
     e.add_argument("--opponent", default="random")
@@ -216,6 +229,8 @@ def main():
     s.add_argument("--runs-dir", default="results/rq2/runs")
     s.add_argument("--opponent", default="random")
     s.add_argument("--threshold", type=float, default=0.40)
+    s.add_argument("--metric", choices=["win_rate", "final_vp"], default="win_rate",
+                   help="final_vp: mean final victory points (useful when win rates are all 0)")
     s.add_argument("--out", help="write per-run learning curves to this CSV")
     args = ap.parse_args()
     cmd_eval(args) if args.cmd == "eval" else cmd_summary(args)
