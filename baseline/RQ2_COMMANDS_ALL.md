@@ -48,17 +48,21 @@ out in `RQ2_ALL_COMMANDS.txt` (regenerate with `bash aces_rq2_baseline.slurm lis
 
 ## Running on TAMU ACES
 
-`aces_rq2_baseline.slurm` runs the whole grid as a job array, one run per task (2 cores, 6 GB, 6 h limit). All tasks
-run at the same time, so the grid takes about as long as one run (about 1.5 h at 25 s per iteration; trading runs
-somewhat longer).
+`aces_rq2_baseline.slurm` runs the whole grid as 5 array tasks, one per setting (0 = no trading/`initial`,
+1 = no trading/`simple`, 2 = trading/`initial`, 3 = trading/`simple`, 4 = trading/`simple_trade`). Each task runs its
+24 runs at the same time on 48 cores (2 threads each), so the grid takes about as long as one run, about 2 h. Runs are
+packed this way because ACES limits how many jobs one user can submit, and every array task counts as a job.
 
 ```bash
+module load GCCcore/13.2.0 Python/3.11.5    # in every new shell; the venv needs this module's libraries
 bash aces_setup.sh                          # once: Python environment in $SCRATCH/venvs/catan
-sbatch aces_rq2_baseline.slurm              # all 120 runs
-sbatch --array=5,17 aces_rq2_baseline.slurm # only some tasks; finished runs are skipped
+myproject                                   # your project account number(s)
+sbatch --account=<project> aces_rq2_baseline.slurm            # all 120 runs
+sbatch --account=<project> --array=3 aces_rq2_baseline.slurm  # one setting again; finished runs are skipped
 ```
 
-Use another Python with `sbatch --export=ALL,PYTHON=/path/to/python aces_rq2_baseline.slurm`.
+Each run writes its output to `<run folder>/train.log`. The job's `slurm-rq2_baseline-<job>_<task>.out` lists the
+runs it started and which finished or failed. Use another Python with `--export=ALL,PYTHON=/path/to/python`.
 
 ## Notes
 
