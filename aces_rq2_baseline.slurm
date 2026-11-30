@@ -32,7 +32,8 @@
 # --new-action-bias, default -5: offers ~26% of the time when legal).
 #
 # Override with --export=ALL,NAME=value: PYTHON (interpreter), OUT (output root),
-# ITERS (default 200), BASELINE (default baseline/baseline.pt).
+# ITERS (default 200), BASELINE (default baseline/baseline.pt), MODULES (modules to load,
+# default "GCCcore/13.2.0 Python/3.11.5", as in aces_setup.sh).
 
 set -euo pipefail
 
@@ -81,6 +82,16 @@ cd "${SLURM_SUBMIT_DIR:-.}"
 ID=${SLURM_ARRAY_TASK_ID:?run with sbatch (array job), or use: bash $0 list}
 (( ID < N_TASKS )) || { echo "task $ID out of range (0-$((N_TASKS - 1)))"; exit 1; }
 task "$ID"
+
+# The venv's Python is built on the cluster's Python module and needs its libraries (libffi etc.):
+# load the same modules as aces_setup.sh, or `import torch` fails with "libffi.so.8: cannot open".
+if [[ -n ${SLURM_JOB_ID:-} ]]; then
+  type module &>/dev/null || source /etc/profile                 # make `module` available in batch shells
+  set +u                                                         # Lmod scripts read unset variables
+  module purge
+  module load ${MODULES:-GCCcore/13.2.0 Python/3.11.5}
+  set -u
+fi
 
 export CUDA_VISIBLE_DEVICES=""
 export OMP_NUM_THREADS=$THREADS MKL_NUM_THREADS=$THREADS OPENBLAS_NUM_THREADS=$THREADS
