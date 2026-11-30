@@ -26,10 +26,28 @@ from torchrl.objectives import ClipPPOLoss, ValueEstimators
 torch.manual_seed(0)
 from tqdm import tqdm
 
-from catan_env import CatanConfig, CatanEnv
+from catan_env import CatanConfig, CatanEnv, SpotHead
 #from rewardfn import InitialRewardFunction
 
 from rewardfn import make_reward_fn
+
+
+def own_move_advantage(td, gamma, lmbda):
+    """GAE over each agent's own moves: gamma and lambda apply once per own move, not on rows where it only waits.
+
+    Lambda applies on reaching the agent's next own move, so the critic's values on waiting rows (which it is not
+    trained on) cancel out. Expects the state values that GAE writes; replaces its advantage and value_target.
+    """
+    reward, value = td["next", "agents", "reward"], td["agents", "state_value"]
+    done, terminated = td["next", "agents", "done"], td["next", "agents", "terminated"]
+    acting, acting_next = td["agents", "mask"].unsqueeze(-1), td["next", "agents", "mask"].unsqueeze(-1)
+    g = torch.where(acting, gamma, 1.0)
+    trace = g * torch.where(acting_next, lmbda, 1.0) * ~done
+    delta = reward + g * ~terminated * td["next", "agents", "state_value"] - value
+    advantage, running = torch.empty_like(delta), torch.zeros_like(delta[0])
+    for t in reversed(range(len(delta))):
+        running = advantage[t] = delta[t] + trace[t] * running
+    td["advantage"], td["value_target"] = advantage, advantage + value
 
 
 def bc_weight_at(i_episode, bc_weight, bc_decay, critic_warmup):
@@ -50,7 +68,8 @@ def kl_to_reference(data, policy_net, ref_net):
 
 def train(n_iters=200, frames_per_batch=6_000, ckpt_dir="checkpoints", reward="simple", trading=True, seed=0,
           bots=(), lr_decay=True, trade_weight=0.0,
-          lmbda=0.9, resume=None, need_features=False, trade_need_weight=0.0, lr=3e-4,
+          lmbda=0.9, resume=None, own_move_decay=False, spot_features=False,
+          spot_head=False, need_features=False, trade_need_weight=0.0, lr=3e-4,
           entropy=0.01, critic_warmup=0, bc_weight=0.0, bc_decay=1.0):
     torch.manual_seed(seed)  # network weights and action sampling
     is_fork = multiprocessing.get_start_method() == "fork"
@@ -86,6 +105,7 @@ def train(n_iters=200, frames_per_batch=6_000, ckpt_dir="checkpoints", reward="s
             map_type = "BASE",
             vps_to_win = 8,
             trading = trading,
+            spot_features = spot_features,
             need_features = need_features),
         seed = seed,  # maps, turn order and dice
         bots = bots,  # e.g. ("value",): Catanatron bots at random seats in every game
@@ -113,6 +133,8 @@ def train(n_iters=200, frames_per_batch=6_000, ckpt_dir="checkpoints", reward="s
         num_cells = 256,
         activation_class = torch.nn.Tanh,
     )
+    if spot_head:  # adds a shared per-spot score to the settle-at-spot logits; needs spot_features
+        policy_net = SpotHead(policy_net, env.core)
 
     policy_module = TensorDictModule(
         policy_net,
@@ -151,7 +173,10 @@ def train(n_iters=200, frames_per_batch=6_000, ckpt_dir="checkpoints", reward="s
 
     if resume:  # start from a checkpoint's networks, with a fresh optimizer and iteration count
         ckpt = torch.load(resume, map_location=device)
-        policy_net.load_state_dict(ckpt["policy"])
+        if spot_head and not ckpt.get("spot_head"):  # a --spot-features checkpoint: its MLP, a fresh spot score
+            policy_net.mlp.load_state_dict(ckpt["policy"])
+        else:
+            policy_net.load_state_dict(ckpt["policy"])
         critic_net.load_state_dict(ckpt["critic"])
     ref_net = None
     if bc_weight:  # penalise drifting from the starting policy: KL(start || current) on the acting agent's legal moves
@@ -219,6 +244,8 @@ def train(n_iters=200, frames_per_batch=6_000, ckpt_dir="checkpoints", reward="s
                 params=loss_module.critic_network_params,
                 target_params=loss_module.target_critic_network_params,
             )  # Compute GAE and add it to the data
+            if own_move_decay:
+                own_move_advantage(tensordict_data, gamma, lmbda)
 
         data_view = tensordict_data.reshape(-1)  # Flatten the batch size to shuffle data
         replay_buffer.extend(data_view)
@@ -263,6 +290,9 @@ def train(n_iters=200, frames_per_batch=6_000, ckpt_dir="checkpoints", reward="s
                 "trade_weight": trade_weight,
                 "lmbda": lmbda,
                 "resume": resume,
+                "own_move_decay": own_move_decay,
+                "spot_features": spot_features,
+                "spot_head": spot_head,
                 "need_features": need_features,
                 "trade_need_weight": trade_need_weight,
                 "lr": lr,
@@ -298,13 +328,24 @@ if __name__ == "__main__":
     p.add_argument("--trade-weight", type=float, default=0.0, help="reward per unit of hand utility gained in a trade")
     p.add_argument("--lmbda", type=float, default=0.9, help="GAE lambda; higher = credit reaches further back")
     p.add_argument("--resume", help="checkpoint to start from (same --trading setting)")
+    p.add_argument("--own-move-decay", action="store_true", help="credit fades only on an agent's own moves")
+    p.add_argument("--spot-features", action="store_true",
+                   help="agents see what each spot produces (on by itself when --resume has it)")
+    p.add_argument("--spot-head", action="store_true", help="score each settlement spot with one shared network; "
+                   "needs --spot-features (on by itself when --resume has it)")
     p.add_argument("--need-features", action="store_true",
                    help="agents see their cards per roll of each resource and what they lack for a settlement / city")
     p.add_argument("--trade-need-weight", type=float, default=0.0,
                    help="reward per card gained in a trade (player or bank) of a resource the trader doesn't produce")
     a = p.parse_args()
+    if a.resume:  # a resumed network's input and layout come from its checkpoint (e.g. baseline_new.pt: no flags needed)
+        ckpt = torch.load(a.resume, map_location="cpu")
+        a.spot_features = a.spot_features or bool(ckpt.get("spot_features"))
+        a.spot_head = a.spot_head or bool(ckpt.get("spot_head"))
     train(n_iters=a.iters, frames_per_batch=a.frames, ckpt_dir=a.ckpt_dir, reward=a.reward, trading=a.trading, seed=a.seed,
           bots=a.bots, lr_decay=a.lr_decay, trade_weight=a.trade_weight,
-          lmbda=a.lmbda, resume=a.resume, need_features=a.need_features, trade_need_weight=a.trade_need_weight, lr=a.lr,
+          lmbda=a.lmbda, resume=a.resume,
+          own_move_decay=a.own_move_decay, spot_features=a.spot_features,
+          spot_head=a.spot_head, need_features=a.need_features, trade_need_weight=a.trade_need_weight, lr=a.lr,
           entropy=a.entropy, critic_warmup=a.critic_warmup, bc_weight=a.bc_weight,
           bc_decay=a.bc_decay)

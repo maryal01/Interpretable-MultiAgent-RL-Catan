@@ -44,6 +44,9 @@ Checkpoints use train.py's format ("policy" with one network per agent, also for
 
 Add --resume CKPT (a train.py checkpoint, e.g. the baseline) to start every agent from the same trained policy and
 critic instead of from scratch; --lr 1e-4 is safer then (a resumed policy loses ground at 3e-4).
+--resume baseline/baseline_new.pt needs no extra flags: --spot-features / --spot-head (agents see what each spot
+produces and a small per-agent network scores each settlement spot) are switched on when the checkpoint has them.
+Exchanges then include the spot scorer's weights. Pass --spot-head yourself only for a run from scratch.
 
 Run with PYTHONHASHSEED=0 (run_rq2.sh does) for reproducible games: Catanatron's
 move order depends on Python's per-process string hashing.
@@ -67,10 +70,19 @@ from torchrl.modules import MaskedCategorical, MultiAgentMLP, ProbabilisticActor
 from torchrl.objectives import ClipPPOLoss, ValueEstimators
 from tqdm import tqdm
 
-from catan_env import CatanConfig, CatanEnv
+from catan_env import CatanConfig, CatanEnv, SpotHead
 from rewardfn import make_reward_fn
 
 OBS, MASK, ACTIVE = ("agents", "observation"), ("agents", "action_mask"), ("agents", "mask")
+SPOT_PARAMS = ("w1", "b1", "w2")  # SpotHead's own weights (leading dimension: agents, or 1 when shared)
+
+
+def agent_params(net) -> list:
+    """Every weight tensor of the policy, each with a leading agent dimension (unless shared): the MLP's, plus the
+    spot scorer's with --spot-head. Blend, interleave and param_dist act on all of them."""
+    if isinstance(net, SpotHead):
+        return list(net.mlp.params.values(True, True)) + [getattr(net, k) for k in SPOT_PARAMS]
+    return list(net.params.values(True, True))
 
 
 # ------------------------------------------------------------------ measurement helpers
@@ -115,7 +127,7 @@ def param_distance(net, shared: bool) -> float:
     """Mean pairwise L2 distance between agents' weight vectors, relative to their mean norm."""
     if shared:
         return 0.0
-    flat = torch.cat([p.detach().reshape(net.n_agents, -1) for p in net.params.values(True, True)], -1)
+    flat = torch.cat([p.detach().reshape(net.n_agents, -1) for p in agent_params(net)], -1)
     d = torch.cdist(flat, flat)
     n = net.n_agents
     return float(d.sum() / (n * (n - 1)) / flat.norm(dim=-1).mean())
@@ -148,7 +160,7 @@ def blend_toward(net, best: int, alpha: float):
     is unchanged (moving toward itself is a no-op). Adam's moment estimates are left
     as they are."""
     with torch.no_grad():
-        for p in net.params.values(True, True):          # each p is [n_agents, ...]
+        for p in agent_params(net):          # each p is [n_agents, ...]
             target = p.data[best].clone()
             p.data.lerp_(target.expand_as(p.data), alpha)
 
@@ -200,7 +212,7 @@ def interleave_weights(window_wins: torch.Tensor, mode: str) -> torch.Tensor:
 
 
 def snapshot(net):
-    return [p.detach().clone() for p in net.params.values(True, True)]
+    return [p.detach().clone() for p in agent_params(net)]
 
 
 def apply_common_update(net, before, weights):
@@ -215,25 +227,41 @@ def apply_common_update(net, before, weights):
     exactly: centralised phases share learning without erasing individuality, and
     diversity can only grow in the decentralised phases."""
     with torch.no_grad():
-        for p, b in zip(net.params.values(True, True), before):
+        for p, b in zip(agent_params(net), before):
             delta = p.data - b                                         # [n_agents, ...]
             w = weights.view(-1, *([1] * (delta.dim() - 1)))
             common = (w * delta).sum(0, keepdim=True)
             p.data.copy_(b + common.expand_as(delta))
 
 
+def _kind(net, key: str) -> str:
+    """How a state-dict entry is laid out: 'buffer' (SpotHead's index tables, no agent dimension), 'spot' (SpotHead
+    weight, leading dimension 1 when shared) or 'mlp' (no agent dimension when shared)."""
+    if isinstance(net, SpotHead):
+        if key in SPOT_PARAMS:
+            return "spot"
+        if not key.startswith("mlp."):
+            return "buffer"
+    return "mlp"
+
+
 def export_policy(net, shared: bool, n_agents: int) -> dict:
     """train.py's checkpoint format: every parameter has a leading agent dimension."""
     sd = net.state_dict()
     if shared:
-        sd = {k: v.unsqueeze(0).expand(n_agents, *v.shape).clone() for k, v in sd.items()}
+        expand = {"mlp": lambda v: v.unsqueeze(0).expand(n_agents, *v.shape).clone(),
+                  "spot": lambda v: v.expand(n_agents, *v.shape[1:]).clone(), "buffer": lambda v: v}
+        sd = {k: expand[_kind(net, k)](v) for k, v in sd.items()}
     return sd
 
 
-def import_policy(sd: dict, shared: bool) -> dict:
+def import_policy(sd: dict, shared: bool, net=None) -> dict:
     """A train.py-format policy for this run's network. A shared network takes agent 0's weights (averaging
     four different networks' weights would not give a working policy)."""
-    return {k: v[0] for k, v in sd.items()} if shared else sd
+    if not shared:
+        return sd
+    take = {"mlp": lambda v: v[0], "spot": lambda v: v[:1], "buffer": lambda v: v}
+    return {k: take[_kind(net, k)](v) for k, v in sd.items()}
 
 
 # ------------------------------------------------------------------ training
@@ -243,6 +271,12 @@ def train(args):
         torch.set_num_threads(args.threads)
     gen = torch.Generator().manual_seed(args.seed)
     device = torch.device("cpu")
+    ckpt = torch.load(args.resume, map_location=device) if args.resume else None
+    for flag in ("spot_features", "spot_head"):  # a resumed network's input and layout come from its checkpoint
+        if ckpt is not None and ckpt.get(flag):
+            setattr(args, flag, True)  # e.g. baseline_new.pt: no flags needed
+        elif ckpt is not None and getattr(args, flag):
+            raise SystemExit(f"{args.resume} was trained without --{flag.replace('_', '-')}: drop the flag")
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "args.json"), "w") as f:
         json.dump(vars(args), f, indent=1)
@@ -251,7 +285,8 @@ def train(args):
     clip_epsilon, gamma, lmbda, entropy_eps = 0.2, 0.999, 0.9, 0.01
     set_composite_lp_aggregate(False).set()
 
-    env = CatanEnv(CatanConfig(num_players=4, map_type="BASE", vps_to_win=8, trading=args.trading),
+    env = CatanEnv(CatanConfig(num_players=4, map_type="BASE", vps_to_win=8, trading=args.trading,
+                               spot_features=args.spot_features),
                    seed=args.seed, device=device, reward_fn=make_reward_fn(args.reward))
     env = TransformedEnv(env, RewardSum(in_keys=[env.reward_key], out_keys=[("agents", "episode_reward")]))
     n_agents = env.core.n_agents
@@ -262,6 +297,8 @@ def train(args):
     policy_net = MultiAgentMLP(n_agent_inputs=n_obs, n_agent_outputs=n_actions, n_agents=n_agents,
                                centralised=False, share_params=shared, device=device, depth=2,
                                num_cells=256, activation_class=torch.nn.Tanh)
+    if args.spot_head:  # baseline_new.pt's network: adds a per-spot score to the settle-at-spot logits
+        policy_net = SpotHead(policy_net, env.core, share_params=shared)
     policy = ProbabilisticActor(
         module=TensorDictModule(policy_net, in_keys=[OBS], out_keys=[("agents", "logits")]),
         in_keys={"logits": ("agents", "logits"), "mask": MASK},
@@ -270,9 +307,8 @@ def train(args):
                                centralised=False, share_params=True, device=device, depth=2,
                                num_cells=256, activation_class=torch.nn.Tanh)
     critic = TensorDictModule(critic_net, in_keys=[OBS], out_keys=[("agents", "state_value")])
-    if args.resume:  # every condition starts from the same trained checkpoint (train.py or train_rq2.py format)
-        ckpt = torch.load(args.resume, map_location=device)
-        policy_net.load_state_dict(import_policy(ckpt["policy"], shared))
+    if ckpt is not None:  # every condition starts from the same trained checkpoint (train.py or train_rq2.py format)
+        policy_net.load_state_dict(import_policy(ckpt["policy"], shared, policy_net))
         critic_net.load_state_dict(ckpt["critic"])
 
     collector = Collector(env, policy, device=device, storing_device=device, frames_per_batch=args.frames,
@@ -290,7 +326,8 @@ def train(args):
 
     def save(i, final=False):
         ckpt = {"iteration": i, "frames": (i + 1) * args.frames, "args": vars(args),
-                "policy": export_policy(policy_net, shared, n_agents), "critic": critic_net.state_dict()}
+                "policy": export_policy(policy_net, shared, n_agents), "critic": critic_net.state_dict(),
+                "spot_features": args.spot_features, "spot_head": args.spot_head}  # runeval.py reads these
         if final:
             ckpt["optimizer"] = optim.state_dict()
         torch.save(ckpt, os.path.join(args.out, f"iter_{i:04d}.pt") if i >= 0
@@ -405,9 +442,15 @@ def parse_args(argv=None):
     p.add_argument("--save-every", type=int, default=10)
     p.add_argument("--resume", help="checkpoint to start every agent from, e.g. the baseline; same --trading setting")
     p.add_argument("--lr", type=float, default=3e-4, help="Adam learning rate (1e-4 is safer when resuming)")
+    p.add_argument("--spot-features", action="store_true", help="agents see what each spot produces")
+    p.add_argument("--spot-head", action="store_true",
+                   help="score each settlement spot with a small per-agent network (on by itself when --resume has it); "
+                        "implies --spot-features")
     p.add_argument("--threads", type=int, default=None, help="torch threads (set when running several jobs)")
     p.add_argument("--out", required=True)
-    return p.parse_args(argv)
+    a = p.parse_args(argv)
+    a.spot_features = a.spot_features or a.spot_head
+    return a
 
 
 if __name__ == "__main__":

@@ -40,7 +40,7 @@ Player-to-player trading (``CatanConfig(trading=True)``, off by default)
     seat, like the robber) or cancels. While a trade is being answered, the
     player being asked is the active agent.
   * Observations get extra trade features (offer, who made it, who accepted).
-  * With trading off, actions and observations are exactly as before, so older
+  * With trading (and spot_features) off, actions and observations are exactly as before, so older
     checkpoints still load.
 
 Run ``python catan_env.py --workers 4`` to print the specs and benchmark speed.
@@ -106,6 +106,7 @@ class CatanConfig:
     dev_cards: bool = False
     trading: bool = False  # player-to-player trades
     max_offers_per_turn: int = 1  # only used when trading=True; 0 = nobody may offer
+    spot_features: bool = False  # add what each spot produces to the observations
     need_features: bool = False  # add my cards per roll of each resource and the cards I lack for a settlement / city
 
     def __post_init__(self):
@@ -169,6 +170,10 @@ class CatanCore:
         base_features = list(get_feature_ordering(self.n_agents, config.map_type))
         self._pick_features = operator.itemgetter(*base_features)
         self.feature_names = base_features + (self._trade_feature_names() if config.trading else [])
+        if config.spot_features:
+            self._spots = sorted(v for t, v in self.action_table if t == ActionType.BUILD_SETTLEMENT)
+            self._spot_cache = (None, None)  # (map, its spot features): the same for the whole game
+            self.feature_names += [f"SPOT{n}_{r}" for n in self._spots for r in RESOURCES]
         if config.need_features:
             self.feature_names += [f"NEED_{k}_{r}" for k in ("PRODUCTION", "SETTLEMENT", "CITY") for r in RESOURCES]
         self.obs_dim = len(self.feature_names)
@@ -231,17 +236,27 @@ class CatanCore:
 
     def observation(self, game: Game, agent: int) -> np.ndarray:
         """Catanatron's features from this agent's point of view (opponents' hands hidden),
-        plus trade features when trading is on and need features when those are on."""
+        plus trade features when trading is on and spot features when those are on."""
         base = np.array(self._pick_features(create_sample(game, self.colors[agent])), dtype=np.float32)
         parts = [base]
         if self.config.trading:
             parts.append(self._trade_features(game, agent))
+        if self.config.spot_features:
+            parts.append(self._spot_features(game))
         if self.config.need_features:
             parts.append(self._need_features(game, agent))
         return np.concatenate(parts) if len(parts) > 1 else base
 
+    def _spot_features(self, game: Game) -> np.ndarray:
+        """Expected cards per roll of each resource at each spot, x10 so typical values are 0.3-1.4."""
+        board_map = game.state.board.map
+        if self._spot_cache[0] is not board_map:
+            rows = [[10 * board_map.node_production[n][r] for r in RESOURCES] for n in self._spots]
+            self._spot_cache = (board_map, np.array(rows, dtype=np.float32).ravel())
+        return self._spot_cache[1]
+
     def _need_features(self, game: Game, agent: int) -> np.ndarray:
-        """My expected cards per roll of each resource (x10, so typical values are 0.3-1.4), then the cards of each resource I
+        """My expected cards per roll of each resource (x10, like spot features), then the cards of each resource I
         still lack for a settlement and for a city."""
         state, me = game.state, self.colors[agent]
         node_production = state.board.map.node_production
@@ -571,6 +586,45 @@ def make_env(seed: Optional[int] = None, reward_fn: Optional[RewardFn] = None, b
 
 
 # --------------------------------------------------------------- benchmark
+# ------------------------------------------------------------------ spot head
+class SpotHead(torch.nn.Module):
+    """Wraps a policy MultiAgentMLP and adds a per-spot score to every "settle at spot n" logit.
+
+    The score comes from a small network shared by all 54 spots (one per agent, so policies stay distinct). Its
+    input is the spot's 5 spot features plus the 5 cards per roll the player already gets, so it can learn both
+    "a rich spot" and "a spot with what I lack", and what it learns about one spot holds for every spot and map.
+    The output layer starts at zero, so a new SpotHead behaves exactly like the MLP it wraps.
+    Needs spot_features in the observation. share_params=True: one spot scorer for all agents (for a shared MLP)."""
+
+    def __init__(self, mlp: torch.nn.Module, core: "CatanCore", hidden: int = 32, share_params: bool = False):
+        super().__init__()
+        if not core.config.spot_features:
+            raise ValueError("SpotHead needs CatanConfig(spot_features=True)")
+        names, spots, n = core.feature_names, core._spots, core.n_agents
+        self.mlp, self.n_agents = mlp, n
+        n = 1 if share_params else n  # a shared scorer keeps a leading dimension of 1, expanded in forward
+        idx = lambda ks: torch.tensor([names.index(k) for k in ks])
+        self.register_buffer("spot_idx", idx(f"SPOT{s}_{r}" for s in spots for r in RESOURCES))
+        self.register_buffer("settle_idx", idx(f"NODE{s}_P0_SETTLEMENT" for s in spots))  # P0 = me
+        self.register_buffer("city_idx", idx(f"NODE{s}_P0_CITY" for s in spots))
+        self.register_buffer("action_idx", torch.tensor([core._action_index[(ActionType.BUILD_SETTLEMENT, s)]
+                                                         for s in spots]))
+        self.w1 = torch.nn.Parameter(torch.randn(n, 10, hidden) / 10 ** 0.5)
+        self.b1 = torch.nn.Parameter(torch.zeros(n, hidden))
+        self.w2 = torch.nn.Parameter(torch.zeros(n, hidden))
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:  # obs [..., n_agents, obs_dim]
+        logits = self.mlp(obs)
+        spot = obs[..., self.spot_idx].unflatten(-1, (-1, len(RESOURCES)))  # [..., n, 54, 5]
+        owned = obs[..., self.settle_idx] + 2 * obs[..., self.city_idx]  # [..., n, 54]
+        mine = (owned.unsqueeze(-1) * spot).sum(-2, keepdim=True).expand_as(spot)  # my cards per roll, [..., n, 54, 5]
+        a = obs.shape[-2]
+        w1, b1, w2 = self.w1.expand(a, -1, -1), self.b1.expand(a, -1), self.w2.expand(a, -1)
+        h = torch.tanh(torch.einsum("...asi,aih->...ash", torch.cat([spot, mine], -1), w1) + b1.unsqueeze(-2))
+        score = torch.einsum("...ash,ah->...as", h, w2)  # [..., n, 54]
+        return logits.index_add(-1, self.action_idx, score)
+
+
 def _masked_random_policy():
     from tensordict.nn import TensorDictModule
 

@@ -15,6 +15,7 @@ from catan_env import (ACTION, ACTION_MASK, ACTIVE, OBS, REWARD, CatanConfig, Ca
                        _masked_random_policy, make_env)
 from evaluate import play_match, random_policy
 from rewardfn import make_reward_fn
+from train import own_move_advantage
 
 CONFIGS = [CatanConfig(num_players=3), CatanConfig(num_players=4), CatanConfig(num_players=4, map_type="BASE",
                                                                                 vps_to_win=10, turn_limit=1000)]
@@ -94,6 +95,22 @@ def test_illegal_actions_raise():
         core.apply(game, agent, next(i for i in range(core.n_actions) if i not in legal))
 
 
+@pytest.mark.parametrize("trading", [False, True])
+def test_spot_features(trading):
+    plain, core = CatanCore(CatanConfig(trading=trading)), CatanCore(CatanConfig(trading=trading, spot_features=True))
+    assert core.n_actions == plain.n_actions and core.obs_dim == plain.obs_dim + 54 * 5
+    for seed in (0, 1, 0):  # a new map replaces the cached one
+        game = core.new_game(seed)
+        obs = core.observation(game, 0)
+        assert obs.shape == (core.obs_dim,) and np.array_equal(obs[:plain.obs_dim], plain.observation(game, 0))
+        for name, value in zip(core.feature_names[plain.obs_dim:], obs[plain.obs_dim:]):
+            node, resource = name.removeprefix("SPOT").split("_")
+            tiles = [t for t in game.state.board.map.adjacent_tiles[int(node)] if t.resource == resource]
+            cards = sum((6 - abs(7 - t.number)) / 36 for t in tiles)  # worked out from the tiles
+            assert value == pytest.approx(10 * cards, abs=1e-5)
+
+
+# --------------------------------------------------------------------- env
 @pytest.mark.parametrize("config", CONFIGS, ids=IDS)
 def test_specs_and_full_game(config):
     env = make_env(seed=1, **vars(config))
@@ -224,6 +241,71 @@ def test_value_reward_adds_up_to_score():
 
 
 # ---------------------------------------------------------------- advantage
+@pytest.mark.parametrize("everyone_acts", [True, False])
+def test_own_move_advantage_is_gae_over_own_moves(everyone_acts):
+    torch.manual_seed(0)
+    T, gamma, lmbda = 23, 0.9, 0.8
+    reward, value, next_value = torch.randn(3, T, 4, 1)
+    done = torch.zeros(T, 4, 1, dtype=torch.bool)
+    done[9] = True  # one finished game, then one cut off by the end of the batch
+    mask = torch.ones(T + 1, 4, dtype=torch.bool) if everyone_acts else \
+        torch.randint(4, (T + 1, 1)) == torch.arange(4)
+    next_value[:-1] = torch.where(done[:-1], next_value[:-1], value[1:])
+    td = TensorDict({"agents": {"state_value": value, "mask": mask[:-1]},
+                     "next": {"agents": {"reward": reward, "state_value": next_value, "mask": mask[1:],
+                                         "done": done, "terminated": done}}}, [T])
+    own_move_advantage(td, gamma, lmbda)
+
+    for i in range(4):
+        own, after = mask[:-1, i].nonzero().flatten().tolist(), 0.0
+        for k in reversed(range(len(own))):
+            t = own[k]
+            stop = own[k + 1] - 1 if k + 1 < len(own) else T - 1  # last row before its next own move
+            ended = done[t:stop + 1, i].any()
+            if ended:
+                stop = t + int(done[t:stop + 1, i].nonzero()[0, 0])
+            last = ended or k + 1 == len(own)
+            gain = reward[t, i] + gamma * reward[t + 1:stop + 1, i].sum()
+            bootstrap = 0.0 if ended else next_value[stop, i]
+            after = gain + gamma * bootstrap - value[t, i] + gamma * lmbda * (0.0 if last else after)
+            assert torch.allclose(td["advantage"][t, i], after, atol=1e-5)
+            assert torch.allclose(td["value_target"][t, i], after + value[t, i], atol=1e-5)
+
+
+def test_spot_head_scores_only_settlements_and_starts_as_the_mlp():
+    from catan_env import SpotHead
+    from runeval import load_policy_net
+    core = CatanCore(CatanConfig(trading=False, spot_features=True))
+    torch.manual_seed(0)
+    mlp = MultiAgentMLP(n_agent_inputs=core.obs_dim, n_agent_outputs=core.n_actions, n_agents=4, centralised=False,
+                        share_params=False, depth=2, num_cells=256, activation_class=torch.nn.Tanh)
+    head = SpotHead(mlp, core)
+    game = core.new_game(3)
+    rng = np.random.default_rng(0)
+    for _ in range(9):  # into the setup, so players own settlements
+        core.apply(game, core.current_agent(game), int(rng.choice(core.legal_indices(game))))
+    obs = torch.as_tensor(np.stack([core.observation(game, i) for i in range(4)]))
+    assert torch.equal(head(obs), mlp(obs))  # zero output layer
+    with torch.no_grad():
+        head.w2.normal_()
+    diff = (head(obs) - mlp(obs)).abs() > 0
+    settle = torch.zeros(core.n_actions, dtype=torch.bool)
+    settle[head.action_idx] = True
+    assert diff[:, settle].all() and not diff[:, ~settle].any()
+    # the score depends on what the player already produces
+    owned = obs[..., head.settle_idx].sum(-1) + obs[..., head.city_idx].sum(-1)
+    assert owned.max() > 0
+    bare = obs.clone(); bare[..., head.settle_idx] = 0; bare[..., head.city_idx] = 0
+    i = int(owned.argmax())
+    assert not torch.allclose(head(bare)[i, settle], head(obs)[i, settle])
+    # a checkpoint marked spot_head loads back into a SpotHead
+    import tempfile, os
+    path = os.path.join(tempfile.mkdtemp(), "c.pt")
+    torch.save({"policy": head.state_dict(), "iteration": 7, "spot_head": True}, path)
+    net, it = load_policy_net(path, core)
+    assert it == 7 and isinstance(net, SpotHead) and torch.allclose(net(obs), head(obs))
+
+
 def test_need_features():
     plain, core = CatanCore(CatanConfig(trading=True)), CatanCore(CatanConfig(trading=True, need_features=True))
     assert core.obs_dim == plain.obs_dim + 15
@@ -317,3 +399,47 @@ def test_imitation_resume_loads_the_checkpoint(tmp_path):
         for k, v in first[part].items():
             assert torch.equal(v, second[part][k])
     assert second["resume"].endswith("iter_0000.pt")
+
+
+
+def test_imitation_setup_weight_marks_only_starting_placements(tmp_path):
+    import train_imitation_learning as il
+    core = CatanCore(CatanConfig(num_players=4, map_type="BASE", vps_to_win=8, trading=False, max_offers_per_turn=0))
+    policy_net = il.make_net(core, core.n_actions, share_params=False)
+    for obs, mask, label, ret, weight in il.play_game(core, 0, "value", policy_net, False, 0.999, setup_weight=10.0):
+        # each seat places 2 settlements and 2 roads before the first roll, and moves many more times after
+        assert (weight == 10.0).sum() == 4 and (weight == 1.0).sum() == len(weight) - 4
+    il.train(rounds=1, games=1, keep=1, epochs=1, trading=False, setup_weight=5.0, ckpt_dir=str(tmp_path))
+    assert torch.load(tmp_path / "iter_0000.pt", weights_only=False)["setup_weight"] == 5.0
+
+
+def test_rq2_spot_head_checkpoints_round_trip_shared_and_independent():
+    """train_rq2.py with --spot-head: a train.py-format checkpoint loads into independent and shared networks, the
+    shared one acts as agent 0 on every seat, and exporting gives back train.py's format."""
+    from catan_env import SpotHead
+    from train_rq2 import agent_params, export_policy, import_policy
+    core = CatanCore(CatanConfig(trading=False, spot_features=True))
+    torch.manual_seed(0)
+    mlp = lambda shared: MultiAgentMLP(n_agent_inputs=core.obs_dim, n_agent_outputs=core.n_actions, n_agents=4,
+                                       centralised=False, share_params=shared, depth=2, num_cells=16)
+    src = SpotHead(mlp(False), core)
+    with torch.no_grad():
+        src.w2.normal_()
+    sd = src.state_dict()
+    game = core.new_game(3)
+    rng = np.random.default_rng(0)
+    for _ in range(9):
+        core.apply(game, core.current_agent(game), int(rng.choice(core.legal_indices(game))))
+    obs = torch.as_tensor(np.stack([core.observation(game, i) for i in range(4)]))
+    with torch.no_grad():
+        for shared in (False, True):
+            net = SpotHead(mlp(shared), core, share_params=shared)
+            net.load_state_dict(import_policy(sd, shared, net))
+            out = export_policy(net, shared, 4)
+            assert out.keys() == sd.keys() and all(out[k].shape == sd[k].shape for k in sd)
+            assert len(agent_params(net)) == 9  # 3 MLP layers x (weight, bias) + the spot scorer's w1, b1, w2
+            for i in range(4):  # seat i's observation through this network vs the source's agent (0 when shared)
+                a = 0 if shared else i
+                assert torch.allclose(net(obs)[i], src(obs[i].expand(4, -1))[a], atol=1e-5)
+            if shared:
+                assert all(torch.equal(out[k][0], out[k][3]) for k in ("w1", "b1", "w2", "mlp.params.0.weight"))

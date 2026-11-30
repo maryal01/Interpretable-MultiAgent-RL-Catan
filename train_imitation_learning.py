@@ -6,12 +6,15 @@
 Each round plays new games and trains on the games of the last few rounds:
   * Policy: predict the bot's move in every position. Network k only learns from seat k's positions.
   * Critic: predict the discounted rewards that followed, so PPO starts with a trained critic. Use the same
-    reward weights here as in train.py. Gamma applies once per own move of the agent.
+    reward weights here as in train.py. Gamma counts an agent's own moves, as in train.py --own-move-decay.
 In the first third of the rounds bots play every move (not with --resume). After that, in --learner-games of the games the policies
 play and the bot only says what it would have done, so policies also learn what to do after their own mistakes.
 
 With --trading the networks fit train.py --trading, but no offers are made: the bots never offer and always refuse,
 so copying them would teach agents not to trade. Offers and answers are left for PPO to learn.
+
+With --setup-weight w, the starting placements (settlements and roads before the first roll) count w times as much
+in the policy loss: they are a small share of all moves but decide which resources a player gets all game.
 
 Each round prints how often the policies' top choice matched the bot on that round's new games, before training on
 them. Moves with only one legal choice don't count.
@@ -24,7 +27,7 @@ import torch
 import torch.nn.functional as F
 from torchrl.modules import MultiAgentMLP
 
-from catan_env import BOTS, CatanConfig, CatanCore
+from catan_env import BOTS, CatanConfig, CatanCore, SpotHead
 from rewardfn import make_reward_fn
 
 
@@ -53,8 +56,9 @@ def returns_per_move(rewards, moves, gamma):
 
 
 @torch.no_grad()
-def play_game(core, seed, teacher, policy_net, learner_plays, gamma):
-    """One game. Returns, per seat, (obs, mask, bot's move, return) arrays with one row per move of that seat."""
+def play_game(core, seed, teacher, policy_net, learner_plays, gamma, setup_weight=1.0):
+    """One game. Returns, per seat, (obs, mask, bot's move, return, loss weight) arrays with one row per move of that
+    seat. The loss weight is setup_weight for starting placements and 1 otherwise."""
     bots = [BOTS[teacher](c) for c in core.colors]
     game = core.new_game(seed)
     rows, moves, rewards = [[] for _ in bots], [[] for _ in bots], []
@@ -68,26 +72,28 @@ def play_game(core, seed, teacher, policy_net, learner_plays, gamma):
             x[agent] = torch.as_tensor(obs)
             logits = policy_net(x)[agent].masked_fill(~torch.as_tensor(mask), float("-inf"))
             action = int(torch.distributions.Categorical(logits=logits).sample())
-        rows[agent].append((obs.astype(np.float16), mask, label))  # float16 halves the memory
+        weight = setup_weight if game.state.is_initial_build_phase else 1.0
+        rows[agent].append((obs.astype(np.float16), mask, label, weight))  # float16 halves the memory
         moves[agent].append(len(rewards))
         core.apply(game, agent, action)
         rewards.append(core.rewards(game))
     rewards = np.stack(rewards)
     return [(np.stack([r[0] for r in rows[i]]), np.stack([r[1] for r in rows[i]]),
-             np.array([r[2] for r in rows[i]]), returns_per_move(rewards[:, i], moves[i], gamma))
+             np.array([r[2] for r in rows[i]]), returns_per_move(rewards[:, i], moves[i], gamma),
+             np.array([r[3] for r in rows[i]], dtype=np.float32))
             for i in range(core.n_agents)]
 
 
 def join(games):
-    """Per seat: the games' arrays joined into (obs, mask, label, return) tensors."""
-    return [[torch.from_numpy(np.concatenate([g[i][k] for g in games])) for k in range(4)]
+    """Per seat: the games' arrays joined into (obs, mask, label, return, weight) tensors."""
+    return [[torch.from_numpy(np.concatenate([g[i][k] for g in games])) for k in range(5)]
             for i in range(len(games[0]))]
 
 
 def batch(data, rows):
-    """Row numbers per seat -> obs [B, n, D], mask [B, n, A], label [B, n], return [B, n, 1]."""
-    obs, mask, label, ret = (torch.stack([seat[k][r] for seat, r in zip(data, rows)], 1) for k in range(4))
-    return obs.float(), mask, label, ret.unsqueeze(-1)
+    """Row numbers per seat -> obs [B, n, D], mask [B, n, A], label [B, n], return [B, n, 1], weight [B, n]."""
+    obs, mask, label, ret, weight = (torch.stack([seat[k][r] for seat, r in zip(data, rows)], 1) for k in range(5))
+    return obs.float(), mask, label, ret.unsqueeze(-1), weight
 
 
 @torch.no_grad()
@@ -96,7 +102,7 @@ def agreement(policy_net, data):
     right = total = 0
     n = min(len(seat[2]) for seat in data)
     for rows in torch.arange(n).split(1000):
-        obs, mask, label, _ = batch(data, [rows] * len(data))
+        obs, mask, label, _, _ = batch(data, [rows] * len(data))
         choice = mask.sum(-1) > 1
         top = policy_net(obs).masked_fill(~mask, float("-inf")).argmax(-1)
         right += int(((top == label) & choice).sum())
@@ -105,14 +111,17 @@ def agreement(policy_net, data):
 
 
 def train(rounds=30, games=100, keep=5, epochs=2, batch_size=256, lr=1e-3, gamma=0.999, teacher="value",
-          learner_games=0.5, trading=True, need_features=False, reward="simple", trade_weight=0.0,
-          seed=0, ckpt_dir="checkpoints/imitation", resume=None):
+          learner_games=0.5, trading=True, spot_features=False, spot_head=False, need_features=False, reward="simple", trade_weight=0.0,
+          seed=0, ckpt_dir="checkpoints/imitation", resume=None,
+          setup_weight=1.0):
     torch.manual_seed(seed)  # network weights and minibatches
     rng = np.random.default_rng(seed)  # game seeds
     core = CatanCore(CatanConfig(num_players=4, map_type="BASE", vps_to_win=8, trading=trading, max_offers_per_turn=0,
-                                 need_features=need_features),
+                                 spot_features=spot_features, need_features=need_features),
                      reward_fn=make_reward_fn(reward, trade_weight=trade_weight))
     policy_net = make_net(core, core.n_actions, share_params=False)
+    if spot_head:  # needs spot_features
+        policy_net = SpotHead(policy_net, core)
     critic_net = make_net(core, 1, share_params=True)
     if resume:  # continue an earlier imitation run (same settings); policies then play from the first round
         ckpt = torch.load(resume, weights_only=False)
@@ -125,7 +134,7 @@ def train(rounds=30, games=100, keep=5, epochs=2, batch_size=256, lr=1e-3, gamma
     recent = []  # the last `keep` rounds of games
     for r in range(rounds):
         share = learner_games if resume or r >= rounds / 3 else 0.0
-        new = [play_game(core, int(rng.integers(2**31)), teacher, policy_net, rng.random() < share, gamma)
+        new = [play_game(core, int(rng.integers(2**31)), teacher, policy_net, rng.random() < share, gamma, setup_weight)
                for _ in range(games)]
         agree = agreement(policy_net, join(new))
         recent = (recent + [new])[-keep:]
@@ -136,10 +145,14 @@ def train(rounds=30, games=100, keep=5, epochs=2, batch_size=256, lr=1e-3, gamma
         for _ in range(epochs):
             orders = [torch.randperm(len(seat[2]))[:n].split(batch_size) for seat in data]
             for rows in zip(*orders):
-                obs, mask, label, ret = batch(data, rows)
+                obs, mask, label, ret, weight = batch(data, rows)
                 logits = policy_net(obs).masked_fill(~mask, float("-inf"))
                 choice = mask.sum(-1) > 1  # forced moves teach the policy nothing
-                policy_loss = F.cross_entropy(logits[choice], label[choice])
+                if setup_weight == 1.0:
+                    policy_loss = F.cross_entropy(logits[choice], label[choice])
+                else:  # weighted mean: starting placements count setup_weight times
+                    w = weight[choice]
+                    policy_loss = (F.cross_entropy(logits[choice], label[choice], reduction="none") * w).sum() / w.sum()
                 critic_loss = F.smooth_l1_loss(critic_net(obs), ret)
                 optim.zero_grad()
                 (policy_loss + critic_loss).backward()
@@ -162,8 +175,11 @@ def train(rounds=30, games=100, keep=5, epochs=2, batch_size=256, lr=1e-3, gamma
                 "reward": reward,
                 "trade_weight": trade_weight,
                 "trading": trading,
+                "spot_features": spot_features,
+                "spot_head": spot_head,
                 "need_features": need_features,
                 "resume": resume,
+                "setup_weight": setup_weight,
             }, f"{ckpt_dir}/iter_{r:04d}.pt")
 
 
@@ -177,11 +193,16 @@ if __name__ == "__main__":
     p.add_argument("--teacher", default="value", choices=sorted(BOTS))
     p.add_argument("--learner-games", type=float, default=0.5, help="share of games the policies play; 0 = only bots play")
     p.add_argument("--trading", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--spot-features", action="store_true", help="agents see what each spot produces")
+    p.add_argument("--spot-head", action="store_true", help="score each settlement spot with one shared network; "
+                   "needs --spot-features")
     p.add_argument("--need-features", action="store_true", help="agents see their production and what they lack")
     p.add_argument("--reward", default="simple", choices=["simple", "initial", "value"])
     p.add_argument("--trade-weight", type=float, default=0.0)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--ckpt-dir", default="checkpoints/imitation")
+    p.add_argument("--setup-weight", type=float, default=1.0,
+                   help="weight of starting placements (before the first roll) in the policy loss")
     p.add_argument("--resume", help="imitation checkpoint to continue from (same settings); the learning rate "
                    "starts again at --lr")
     train(**vars(p.parse_args()))

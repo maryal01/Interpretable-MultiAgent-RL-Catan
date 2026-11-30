@@ -33,6 +33,10 @@ PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --d
 
 For a second seed, change `--seed 0` and `_s0` to `--seed 1` and `_s1`.
 
+To run from the stronger `baseline_new.pt` instead, set `B=baseline/baseline_new.pt` and use other `--out` folders
+(e.g. `results/rq2/runs_new/none_s0`); nothing else changes, because `train_rq2.py` reads the spot settings from the
+checkpoint. `runeval.py` reads the spot settings from those checkpoints too.
+
 ## Notes
 
 - **What each condition does:** see the docstring at the top of `train_rq2.py`. `none` is the control: independent
