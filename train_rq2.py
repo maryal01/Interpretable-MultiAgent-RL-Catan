@@ -236,6 +236,43 @@ def import_policy(sd: dict, shared: bool) -> dict:
     return {k: v[0] for k, v in sd.items()} if shared else sd
 
 
+def widen_to(sd: dict, target: dict, new_action_bias: float = -5.0) -> tuple[dict, list]:
+    """Fit a no-trading checkpoint into a trading network. With trading on, CatanCore only APPENDS
+    (trade features after the 1002 base features, trade actions after the 370 base actions), so every
+    trained weight keeps its place: it is copied into the leading slice of the bigger tensor.
+      * extra INPUT columns (first layer, the trade features): zero, so outside a trade the network
+        computes exactly what the checkpoint did (policy and critic);
+      * extra OUTPUT rows (last layer, the trade actions): weight 0, bias `new_action_bias`. At 0 the
+        42 offer actions would take ~72% of the probability whenever offering is legal and swamp the
+        trained policy; at -5 they start at ~26% (-8: ~7%; measured on the baseline), so agents trade often.
+        When only trade actions are legal (answering / confirming an offer) they start uniform.
+    Returns the new state dict and the names of the widened tensors."""
+    out, widened = {}, []
+    layer = lambda k: int(k.split(".")[1])                         # params.<i>.weight
+    weights = sorted((k for k in target if k.endswith("weight")), key=layer)
+    first, last = weights[0], layer(weights[-1])                   # input layer, output layer index
+    for k, new in target.items():
+        old = sd[k]
+        if old.shape == new.shape:
+            out[k] = old
+            continue
+        if old.dim() != new.dim() or any(o > n for o, n in zip(old.shape, new.shape)):
+            raise ValueError(f"cannot fit {k} {tuple(old.shape)} into {tuple(new.shape)}")
+        w = new.detach().clone()
+        if k == first:
+            w[..., old.shape[-1]:] = 0.0                          # new inputs start with no effect
+        elif layer(k) == last:                                    # new actions: rows after the old ones
+            rows = old.shape[-2] if k.endswith("weight") else old.shape[-1]
+            if k.endswith("weight"):
+                w[..., rows:, :] = 0.0
+            else:
+                w[..., rows:] = new_action_bias
+        w[tuple(slice(0, s) for s in old.shape)] = old
+        out[k] = w
+        widened.append(f"{k} {tuple(old.shape)} -> {tuple(new.shape)}")
+    return out, widened
+
+
 # ------------------------------------------------------------------ training
 def train(args):
     torch.manual_seed(args.seed)
@@ -272,8 +309,14 @@ def train(args):
     critic = TensorDictModule(critic_net, in_keys=[OBS], out_keys=[("agents", "state_value")])
     if args.resume:  # every condition starts from the same trained checkpoint (train.py or train_rq2.py format)
         ckpt = torch.load(args.resume, map_location=device)
-        policy_net.load_state_dict(import_policy(ckpt["policy"], shared))
-        critic_net.load_state_dict(ckpt["critic"])
+        # a no-trading checkpoint (e.g. the baseline) in a --trading run: widen it to the trade
+        # features and actions (see widen_to); same-size checkpoints load unchanged
+        pol, w1 = widen_to(import_policy(ckpt["policy"], shared), policy_net.state_dict(), args.new_action_bias)
+        cri, w2 = widen_to(ckpt["critic"], critic_net.state_dict())
+        policy_net.load_state_dict(pol)
+        critic_net.load_state_dict(cri)
+        if w1 or w2:
+            print("resumed with trading added:", "; ".join(w1 + [f"critic {w}" for w in w2]))
 
     collector = Collector(env, policy, device=device, storing_device=device, frames_per_batch=args.frames,
                           total_frames=args.frames * args.iters, auto_register_policy_transforms=True)
@@ -403,7 +446,11 @@ def parse_args(argv=None):
     p.add_argument("--reward", default="simple")
     p.add_argument("--trading", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--save-every", type=int, default=10)
-    p.add_argument("--resume", help="checkpoint to start every agent from, e.g. the baseline; same --trading setting")
+    p.add_argument("--resume", help="checkpoint to start every agent from, e.g. the baseline. A no-trading "
+                                    "checkpoint also works with --trading: it is widened to the trade actions")
+    p.add_argument("--new-action-bias", type=float, default=-5.0,
+                   help="--resume of a no-trading checkpoint with --trading: starting logit of the new trade "
+                        "actions (-5 -> offers ~26%% of the time when legal; -8 -> ~7%%; 0 -> ~72%%)")
     p.add_argument("--lr", type=float, default=3e-4, help="Adam learning rate (1e-4 is safer when resuming)")
     p.add_argument("--threads", type=int, default=None, help="torch threads (set when running several jobs)")
     p.add_argument("--out", required=True)
