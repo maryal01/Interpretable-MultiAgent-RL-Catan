@@ -37,6 +37,25 @@ To run from the stronger `baseline_new.pt` instead, set `B=baseline/baseline_new
 (e.g. `results/rq2/runs_new/none_s0`); nothing else changes, because `train_rq2.py` reads the spot settings from the
 checkpoint. `runeval.py` reads the spot settings from those checkpoints too.
 
+## With trading, from `baseline_new.pt`
+
+`--trading` widens the no-trading baseline to the trade inputs and actions (the policy acts exactly as before outside
+a trade; new trade actions start at `--new-action-bias`, default -5). The trade rewards and `--own-move-decay` are
+the settings that gave the best trades in our `train.py` runs:
+
+```bash
+B=baseline/baseline_new.pt
+T="--trading --trade-weight 0.02 --trade-need-weight 0.05 --own-move-decay --resume $B --lr 1e-4 --seed 0"
+```
+
+```bash
+PYTHONHASHSEED=0 python train_rq2.py --exchange none $T --out results/rq2/trade_new/none_s0
+```
+
+For the other conditions, change `--exchange` (with its options as above) and the `--out` folder. Evaluate with
+`runeval.py --trading`. The trade rewards change the reward, so compare these runs with each other, not with the
+no-trading grid.
+
 ## Notes
 
 - **What each condition does:** see the docstring at the top of `train_rq2.py`. `none` is the control: independent

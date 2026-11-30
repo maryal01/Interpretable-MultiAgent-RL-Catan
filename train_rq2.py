@@ -71,8 +71,9 @@ from torchrl.modules import MaskedCategorical, MultiAgentMLP, ProbabilisticActor
 from torchrl.objectives import ClipPPOLoss, ValueEstimators
 from tqdm import tqdm
 
-from catan_env import CatanConfig, CatanEnv, SpotHead
+from catan_env import CatanConfig, CatanCore, CatanEnv, SpotHead
 from rewardfn import make_reward_fn
+from train import own_move_advantage
 
 OBS, MASK, ACTIVE = ("agents", "observation"), ("agents", "action_mask"), ("agents", "mask")
 SPOT_PARAMS = ("w1", "b1", "w2")  # SpotHead's own weights (leading dimension: agents, or 1 when shared)
@@ -286,7 +287,7 @@ def kl_to_reference(data, policy_net, ref_net):
     return kl[acting].mean() if acting.any() else kl.sum() * 0
 
 
-def widen_to(sd: dict, target: dict, new_action_bias: float = -5.0) -> tuple[dict, list]:
+def widen_to(sd: dict, target: dict, new_action_bias: float = -5.0, in_map=None) -> tuple[dict, list]:
     """Fit a no-trading checkpoint into a trading network. With trading on, CatanCore only APPENDS
     (trade features after the 1002 base features, trade actions after the 370 base actions), so every
     trained weight keeps its place: it is copied into the leading slice of the bigger tensor.
@@ -296,6 +297,8 @@ def widen_to(sd: dict, target: dict, new_action_bias: float = -5.0) -> tuple[dic
         42 offer actions would take ~72% of the probability whenever offering is legal and swamp the
         trained policy; at -5 they start at ~26% (-8: ~7%; measured on the baseline), so agents trade often.
         When only trade actions are legal (answering / confirming an offer) they start uniform.
+    in_map: where each old input goes in the new input (from the feature names). Needed with spot features,
+    whose inputs come AFTER the trade inputs, so they move; without it old inputs keep their positions.
     Returns the new state dict and the names of the widened tensors."""
     out, widened = {}, []
     layer = lambda k: int(k.split("params.")[1].split(".")[0])     # [mlp.]params.<i>.weight
@@ -309,6 +312,12 @@ def widen_to(sd: dict, target: dict, new_action_bias: float = -5.0) -> tuple[dic
         if old.dim() != new.dim() or any(o > n for o, n in zip(old.shape, new.shape)):
             raise ValueError(f"cannot fit {k} {tuple(old.shape)} into {tuple(new.shape)}")
         w = new.detach().clone()
+        if k == first and in_map is not None:                    # old inputs go to their new positions
+            w[...] = 0.0
+            w[..., in_map] = old
+            out[k] = w
+            widened.append(f"{k} {tuple(old.shape)} -> {tuple(new.shape)}")
+            continue
         if k == first:
             w[..., old.shape[-1]:] = 0.0                          # new inputs start with no effect
         elif layer(k) == last:                                    # new actions: rows after the old ones
@@ -342,11 +351,12 @@ def train(args):
 
     num_epochs, minibatch_size, lr, max_grad_norm = 10, min(400, args.frames), args.lr, 1.0
     clip_epsilon, gamma, lmbda, entropy_eps = 0.2, 0.999, 0.9, args.entropy
+    reward_kwargs = {k: getattr(args, k) for k in ("trade_weight", "trade_need_weight") if getattr(args, k)}
     set_composite_lp_aggregate(False).set()
 
     env = CatanEnv(CatanConfig(num_players=4, map_type="BASE", vps_to_win=8, trading=args.trading,
                                spot_features=args.spot_features),
-                   seed=args.seed, device=device, reward_fn=make_reward_fn(args.reward), bots=tuple(args.bots))
+                   seed=args.seed, device=device, reward_fn=make_reward_fn(args.reward, **reward_kwargs), bots=tuple(args.bots))
     env = TransformedEnv(env, RewardSum(in_keys=[env.reward_key], out_keys=[("agents", "episode_reward")]))
     n_agents = env.core.n_agents
     n_obs = env.observation_spec[OBS].shape[-1]
@@ -369,12 +379,16 @@ def train(args):
     if ckpt is not None:  # every condition starts from the same trained checkpoint (train.py or train_rq2.py format)
         # a no-trading checkpoint (e.g. the baseline) in a --trading run: widen it to the trade
         # features and actions (see widen_to); same-size checkpoints load unchanged
-        pol, w1 = widen_to(import_policy(ckpt["policy"], shared, policy_net), policy_net.state_dict(),
-                           args.new_action_bias)
-        cri, w2 = widen_to(ckpt["critic"], critic_net.state_dict())
-        if (w1 or w2) and args.spot_features:  # trade features sit BEFORE the spot features, so appending is wrong
-            raise SystemExit(f"{args.resume} has spot features and no trading: adding trading to it is not "
-                             "supported (run without --trading, or start from baseline/baseline.pt)")
+        # every old input by name in the trading game's input (the spot inputs move behind the trade inputs)
+        old_names = CatanCore(CatanConfig(num_players=4, map_type="BASE", vps_to_win=8, trading=False,
+                                          spot_features=args.spot_features)).feature_names
+        in_map = torch.tensor([env.core.feature_names.index(n) for n in old_names]) if args.trading else None
+        target = policy_net.state_dict()
+        pol, w1 = widen_to(import_policy(ckpt["policy"], shared, policy_net), target, args.new_action_bias, in_map)
+        cri, w2 = widen_to(ckpt["critic"], critic_net.state_dict(), in_map=in_map)
+        for k in ("spot_idx", "settle_idx", "city_idx", "action_idx"):  # SpotHead's input/action positions:
+            if k in target:                                              # this game's, not the checkpoint's
+                pol[k] = target[k]
         policy_net.load_state_dict(pol)
         critic_net.load_state_dict(cri)
         if w1 or w2:
@@ -435,6 +449,8 @@ def train(args):
         with torch.no_grad():
             GAE(data, params=loss_module.critic_network_params,
                 target_params=loss_module.target_critic_network_params)
+            if args.own_move_decay:  # as train.py: credit fades only on an agent's own moves
+                own_move_advantage(data, gamma, lmbda)
         replay_buffer.extend(data.reshape(-1))
         stats, kl_ref = [], []
         bc_w = args.bc_weight * args.bc_decay ** i if ref_net is not None else 0.0
@@ -517,6 +533,13 @@ def parse_args(argv=None):
     p.add_argument("--iters", type=int, default=200)
     p.add_argument("--frames", type=int, default=6_000)
     p.add_argument("--reward", default="simple")
+    p.add_argument("--trade-weight", type=float, default=0.0,
+                   help="reward per unit of hand utility gained in a trade (as train.py; e.g. 0.02)")
+    p.add_argument("--trade-need-weight", type=float, default=0.0,
+                   help="reward per card gained in a trade of a resource the trader doesn't produce "
+                        "(as train.py, --reward simple only; e.g. 0.05)")
+    p.add_argument("--own-move-decay", action="store_true",
+                   help="credit fades only on an agent's own moves (as train.py; baseline_new.pt was trained so)")
     p.add_argument("--trading", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--save-every", type=int, default=10)
     p.add_argument("--resume", help="checkpoint to start every agent from, e.g. the baseline. A no-trading "
