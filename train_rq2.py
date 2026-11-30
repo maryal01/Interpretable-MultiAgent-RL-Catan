@@ -51,6 +51,7 @@ move order depends on Python's per-process string hashing.
 from __future__ import annotations
 
 import argparse
+import copy
 import itertools
 import json
 import os
@@ -122,15 +123,24 @@ def param_distance(net, shared: bool) -> float:
 
 
 def batch_outcomes(data, n_agents):
-    """Wins per agent, games finished, and frames per game in this batch."""
+    """Wins per agent, games finished, frames per game, and games won by a bot in this batch.
+
+    With --bots, a bot sits in a random seat each game and seat k is then not agent k: a game
+    counts as a win for agent k only if seat k was played by the agent in that game (it acted at
+    least once), otherwise it is a bot win. Without bots every seat is an agent, as before."""
     reward = data.get(("next", "agents", "reward")).reshape(-1, n_agents)
     term = data.get(("next", "terminated")).reshape(-1)
     done = data.get(("next", "done")).reshape(-1)
-    ended = reward[term]
-    winners = ended.argmax(-1)[ended.max(-1).values > 0]   # truncated games have no winner
-    wins = torch.bincount(winners, minlength=n_agents)
+    active = data.get(ACTIVE).reshape(-1, n_agents).bool()
+    gid = torch.cumsum(done.long(), 0) - done.long()            # game index of every frame
+    played = torch.zeros(int(gid.max()) + 1, n_agents).index_add_(0, gid, active.float()) > 0
+    ended = reward[term].max(-1)
+    has_winner = ended.values > 0                                # truncated games have no winner
+    winner, game_of = ended.indices[has_winner], gid[term][has_winner]
+    by_agent = played[game_of, winner]
+    wins = torch.bincount(winner[by_agent], minlength=n_agents)
     games = int(done.sum())
-    return wins, games, (data.batch_size.numel() / games if games else float("nan"))
+    return wins, games, (data.batch_size.numel() / games if games else float("nan")), int((~by_agent).sum())
 
 
 # ------------------------------------------------------------------ exchange strategies
@@ -236,6 +246,18 @@ def import_policy(sd: dict, shared: bool) -> dict:
     return {k: v[0] for k, v in sd.items()} if shared else sd
 
 
+def kl_to_reference(data, policy_net, ref_net):
+    """Mean KL(reference || current) over the legal moves of acting agents that have a real choice
+    (same as train.py)."""
+    obs, legal = data["agents", "observation"], data["agents", "action_mask"]
+    acting = data["agents", "mask"] & (legal.sum(-1) > 1)
+    logp = policy_net(obs).masked_fill(~legal, float("-inf")).log_softmax(-1)
+    with torch.no_grad():
+        ref_logp = ref_net(obs).masked_fill(~legal, float("-inf")).log_softmax(-1)
+    kl = torch.where(legal, ref_logp.exp() * (ref_logp - logp), torch.zeros_like(logp)).sum(-1)
+    return kl[acting].mean() if acting.any() else kl.sum() * 0
+
+
 def widen_to(sd: dict, target: dict, new_action_bias: float = -5.0) -> tuple[dict, list]:
     """Fit a no-trading checkpoint into a trading network. With trading on, CatanCore only APPENDS
     (trade features after the 1002 base features, trade actions after the 370 base actions), so every
@@ -285,11 +307,11 @@ def train(args):
         json.dump(vars(args), f, indent=1)
 
     num_epochs, minibatch_size, lr, max_grad_norm = 10, min(400, args.frames), args.lr, 1.0
-    clip_epsilon, gamma, lmbda, entropy_eps = 0.2, 0.999, 0.9, 0.01
+    clip_epsilon, gamma, lmbda, entropy_eps = 0.2, 0.999, 0.9, args.entropy
     set_composite_lp_aggregate(False).set()
 
     env = CatanEnv(CatanConfig(num_players=4, map_type="BASE", vps_to_win=8, trading=args.trading),
-                   seed=args.seed, device=device, reward_fn=make_reward_fn(args.reward))
+                   seed=args.seed, device=device, reward_fn=make_reward_fn(args.reward), bots=tuple(args.bots))
     env = TransformedEnv(env, RewardSum(in_keys=[env.reward_key], out_keys=[("agents", "episode_reward")]))
     n_agents = env.core.n_agents
     n_obs = env.observation_spec[OBS].shape[-1]
@@ -317,6 +339,8 @@ def train(args):
         critic_net.load_state_dict(cri)
         if w1 or w2:
             print("resumed with trading added:", "; ".join(w1 + [f"critic {w}" for w in w2]))
+    # --bc-weight: penalise drifting from the starting policy (as train.py): KL(start || current)
+    ref_net = copy.deepcopy(policy_net).requires_grad_(False) if args.bc_weight else None
 
     collector = Collector(env, policy, device=device, storing_device=device, frames_per_batch=args.frames,
                           total_frames=args.frames * args.iters, auto_register_policy_transforms=True)
@@ -346,7 +370,7 @@ def train(args):
     pbar = tqdm(total=args.iters)
     for i, data in enumerate(collector):
         t0 = time.time()
-        wins, games, frames_per_game = batch_outcomes(data, n_agents)
+        wins, games, frames_per_game, bot_wins = batch_outcomes(data, n_agents)
         done = data.get(("next", "agents", "done"))
         ep_rew = data.get(("next", "agents", "episode_reward"))[done]
         exchange, distill_kl = None, None
@@ -371,11 +395,17 @@ def train(args):
             GAE(data, params=loss_module.critic_network_params,
                 target_params=loss_module.target_critic_network_params)
         replay_buffer.extend(data.reshape(-1))
-        stats = []
+        stats, kl_ref = [], []
+        bc_w = args.bc_weight * args.bc_decay ** i if ref_net is not None else 0.0
         for _ in range(num_epochs):
             for _ in range(args.frames // minibatch_size):
-                lv = loss_module(replay_buffer.sample())
+                sub = replay_buffer.sample()
+                lv = loss_module(sub)
                 loss = lv["loss_objective"] + lv["loss_critic"] + lv["loss_entropy"]
+                if bc_w:
+                    kl = kl_to_reference(sub, policy_net, ref_net)
+                    loss = loss + bc_w * kl
+                    kl_ref.append(float(kl))
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(loss_module.parameters(), max_grad_norm)
                 before = snapshot(policy_net) if phase == "central" else None
@@ -403,12 +433,14 @@ def train(args):
         mean_stats = [sum(s) / len(stats) for s in zip(*stats)]
         record = {
             "iter": i, "frames": (i + 1) * args.frames, "wins": wins.tolist(), "games": games,
+            "bot_wins": bot_wins,
             "frames_per_game": frames_per_game,
             "episode_reward": float(ep_rew.mean()) if ep_rew.numel() else None,
             "js_diversity": js_diversity(policy_net, obs, legal),
             "param_dist": param_distance(policy_net, shared),
             "loss_objective": mean_stats[0], "loss_critic": mean_stats[1], "loss_entropy": mean_stats[2],
             "phase": phase, "exchange": exchange, "distill_kl": distill_kl,
+            "bc_weight": bc_w, "kl_to_start": sum(kl_ref) / len(kl_ref) if kl_ref else None,
             "update_seconds": time.time() - t0,
         }
         log.write(json.dumps(record) + "\n")
@@ -448,6 +480,16 @@ def parse_args(argv=None):
     p.add_argument("--save-every", type=int, default=10)
     p.add_argument("--resume", help="checkpoint to start every agent from, e.g. the baseline. A no-trading "
                                     "checkpoint also works with --trading: it is widened to the trade actions")
+    p.add_argument("--bots", nargs="*", default=[],
+                   help="Catanatron bots at the table in every game, at random seats, e.g. --bots value "
+                        "(1 value bot + 3 agents, as the baseline was trained). Bot seats give no training "
+                        "data; each agent learns from the games in which it has a seat. Default: none")
+    p.add_argument("--entropy", type=float, default=0.01,
+                   help="entropy bonus coefficient (the baseline was trained with 0)")
+    p.add_argument("--bc-weight", type=float, default=0.0,
+                   help="weight of KL(starting policy || policy) on legal moves, as in train.py; 0 = off")
+    p.add_argument("--bc-decay", type=float, default=1.0,
+                   help="--bc-weight is multiplied by this every iteration (1 = constant)")
     p.add_argument("--new-action-bias", type=float, default=-5.0,
                    help="--resume of a no-trading checkpoint with --trading: starting logit of the new trade "
                         "actions (-5 -> offers ~26%% of the time when legal; -8 -> ~7%%; 0 -> ~72%%)")
