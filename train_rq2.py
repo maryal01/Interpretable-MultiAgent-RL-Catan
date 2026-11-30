@@ -54,6 +54,7 @@ move order depends on Python's per-process string hashing.
 from __future__ import annotations
 
 import argparse
+import copy
 import itertools
 import json
 import os
@@ -134,15 +135,24 @@ def param_distance(net, shared: bool) -> float:
 
 
 def batch_outcomes(data, n_agents):
-    """Wins per agent, games finished, and frames per game in this batch."""
+    """Wins per agent, games finished, frames per game, and games won by a bot in this batch.
+
+    With --bots, a bot sits in a random seat each game and seat k is then not agent k: a game
+    counts as a win for agent k only if seat k was played by the agent in that game (it acted at
+    least once), otherwise it is a bot win. Without bots every seat is an agent, as before."""
     reward = data.get(("next", "agents", "reward")).reshape(-1, n_agents)
     term = data.get(("next", "terminated")).reshape(-1)
     done = data.get(("next", "done")).reshape(-1)
-    ended = reward[term]
-    winners = ended.argmax(-1)[ended.max(-1).values > 0]   # truncated games have no winner
-    wins = torch.bincount(winners, minlength=n_agents)
+    active = data.get(ACTIVE).reshape(-1, n_agents).bool()
+    gid = torch.cumsum(done.long(), 0) - done.long()            # game index of every frame
+    played = torch.zeros(int(gid.max()) + 1, n_agents).index_add_(0, gid, active.float()) > 0
+    ended = reward[term].max(-1)
+    has_winner = ended.values > 0                                # truncated games have no winner
+    winner, game_of = ended.indices[has_winner], gid[term][has_winner]
+    by_agent = played[game_of, winner]
+    wins = torch.bincount(winner[by_agent], minlength=n_agents)
     games = int(done.sum())
-    return wins, games, (data.batch_size.numel() / games if games else float("nan"))
+    return wins, games, (data.batch_size.numel() / games if games else float("nan")), int((~by_agent).sum())
 
 
 # ------------------------------------------------------------------ exchange strategies
@@ -264,6 +274,55 @@ def import_policy(sd: dict, shared: bool, net=None) -> dict:
     return {k: take[_kind(net, k)](v) for k, v in sd.items()}
 
 
+def kl_to_reference(data, policy_net, ref_net):
+    """Mean KL(reference || current) over the legal moves of acting agents that have a real choice
+    (same as train.py)."""
+    obs, legal = data["agents", "observation"], data["agents", "action_mask"]
+    acting = data["agents", "mask"] & (legal.sum(-1) > 1)
+    logp = policy_net(obs).masked_fill(~legal, float("-inf")).log_softmax(-1)
+    with torch.no_grad():
+        ref_logp = ref_net(obs).masked_fill(~legal, float("-inf")).log_softmax(-1)
+    kl = torch.where(legal, ref_logp.exp() * (ref_logp - logp), torch.zeros_like(logp)).sum(-1)
+    return kl[acting].mean() if acting.any() else kl.sum() * 0
+
+
+def widen_to(sd: dict, target: dict, new_action_bias: float = -5.0) -> tuple[dict, list]:
+    """Fit a no-trading checkpoint into a trading network. With trading on, CatanCore only APPENDS
+    (trade features after the 1002 base features, trade actions after the 370 base actions), so every
+    trained weight keeps its place: it is copied into the leading slice of the bigger tensor.
+      * extra INPUT columns (first layer, the trade features): zero, so outside a trade the network
+        computes exactly what the checkpoint did (policy and critic);
+      * extra OUTPUT rows (last layer, the trade actions): weight 0, bias `new_action_bias`. At 0 the
+        42 offer actions would take ~72% of the probability whenever offering is legal and swamp the
+        trained policy; at -5 they start at ~26% (-8: ~7%; measured on the baseline), so agents trade often.
+        When only trade actions are legal (answering / confirming an offer) they start uniform.
+    Returns the new state dict and the names of the widened tensors."""
+    out, widened = {}, []
+    layer = lambda k: int(k.split("params.")[1].split(".")[0])     # [mlp.]params.<i>.weight
+    weights = sorted((k for k in target if "params." in k and k.endswith("weight")), key=layer)
+    first, last = weights[0], layer(weights[-1])                   # input layer, output layer index
+    for k, new in target.items():
+        old = sd[k]
+        if old.shape == new.shape:
+            out[k] = old
+            continue
+        if old.dim() != new.dim() or any(o > n for o, n in zip(old.shape, new.shape)):
+            raise ValueError(f"cannot fit {k} {tuple(old.shape)} into {tuple(new.shape)}")
+        w = new.detach().clone()
+        if k == first:
+            w[..., old.shape[-1]:] = 0.0                          # new inputs start with no effect
+        elif layer(k) == last:                                    # new actions: rows after the old ones
+            rows = old.shape[-2] if k.endswith("weight") else old.shape[-1]
+            if k.endswith("weight"):
+                w[..., rows:, :] = 0.0
+            else:
+                w[..., rows:] = new_action_bias
+        w[tuple(slice(0, s) for s in old.shape)] = old
+        out[k] = w
+        widened.append(f"{k} {tuple(old.shape)} -> {tuple(new.shape)}")
+    return out, widened
+
+
 # ------------------------------------------------------------------ training
 def train(args):
     torch.manual_seed(args.seed)
@@ -282,12 +341,12 @@ def train(args):
         json.dump(vars(args), f, indent=1)
 
     num_epochs, minibatch_size, lr, max_grad_norm = 10, min(400, args.frames), args.lr, 1.0
-    clip_epsilon, gamma, lmbda, entropy_eps = 0.2, 0.999, 0.9, 0.01
+    clip_epsilon, gamma, lmbda, entropy_eps = 0.2, 0.999, 0.9, args.entropy
     set_composite_lp_aggregate(False).set()
 
     env = CatanEnv(CatanConfig(num_players=4, map_type="BASE", vps_to_win=8, trading=args.trading,
                                spot_features=args.spot_features),
-                   seed=args.seed, device=device, reward_fn=make_reward_fn(args.reward))
+                   seed=args.seed, device=device, reward_fn=make_reward_fn(args.reward), bots=tuple(args.bots))
     env = TransformedEnv(env, RewardSum(in_keys=[env.reward_key], out_keys=[("agents", "episode_reward")]))
     n_agents = env.core.n_agents
     n_obs = env.observation_spec[OBS].shape[-1]
@@ -308,8 +367,20 @@ def train(args):
                                num_cells=256, activation_class=torch.nn.Tanh)
     critic = TensorDictModule(critic_net, in_keys=[OBS], out_keys=[("agents", "state_value")])
     if ckpt is not None:  # every condition starts from the same trained checkpoint (train.py or train_rq2.py format)
-        policy_net.load_state_dict(import_policy(ckpt["policy"], shared, policy_net))
-        critic_net.load_state_dict(ckpt["critic"])
+        # a no-trading checkpoint (e.g. the baseline) in a --trading run: widen it to the trade
+        # features and actions (see widen_to); same-size checkpoints load unchanged
+        pol, w1 = widen_to(import_policy(ckpt["policy"], shared, policy_net), policy_net.state_dict(),
+                           args.new_action_bias)
+        cri, w2 = widen_to(ckpt["critic"], critic_net.state_dict())
+        if (w1 or w2) and args.spot_features:  # trade features sit BEFORE the spot features, so appending is wrong
+            raise SystemExit(f"{args.resume} has spot features and no trading: adding trading to it is not "
+                             "supported (run without --trading, or start from baseline/baseline.pt)")
+        policy_net.load_state_dict(pol)
+        critic_net.load_state_dict(cri)
+        if w1 or w2:
+            print("resumed with trading added:", "; ".join(w1 + [f"critic {w}" for w in w2]))
+    # --bc-weight: penalise drifting from the starting policy (as train.py): KL(start || current)
+    ref_net = copy.deepcopy(policy_net).requires_grad_(False) if args.bc_weight else None
 
     collector = Collector(env, policy, device=device, storing_device=device, frames_per_batch=args.frames,
                           total_frames=args.frames * args.iters, auto_register_policy_transforms=True)
@@ -340,7 +411,7 @@ def train(args):
     pbar = tqdm(total=args.iters)
     for i, data in enumerate(collector):
         t0 = time.time()
-        wins, games, frames_per_game = batch_outcomes(data, n_agents)
+        wins, games, frames_per_game, bot_wins = batch_outcomes(data, n_agents)
         done = data.get(("next", "agents", "done"))
         ep_rew = data.get(("next", "agents", "episode_reward"))[done]
         exchange, distill_kl = None, None
@@ -365,11 +436,17 @@ def train(args):
             GAE(data, params=loss_module.critic_network_params,
                 target_params=loss_module.target_critic_network_params)
         replay_buffer.extend(data.reshape(-1))
-        stats = []
+        stats, kl_ref = [], []
+        bc_w = args.bc_weight * args.bc_decay ** i if ref_net is not None else 0.0
         for _ in range(num_epochs):
             for _ in range(args.frames // minibatch_size):
-                lv = loss_module(replay_buffer.sample())
+                sub = replay_buffer.sample()
+                lv = loss_module(sub)
                 loss = lv["loss_objective"] + lv["loss_critic"] + lv["loss_entropy"]
+                if bc_w:
+                    kl = kl_to_reference(sub, policy_net, ref_net)
+                    loss = loss + bc_w * kl
+                    kl_ref.append(float(kl))
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(loss_module.parameters(), max_grad_norm)
                 before = snapshot(policy_net) if phase == "central" else None
@@ -397,12 +474,14 @@ def train(args):
         mean_stats = [sum(s) / len(stats) for s in zip(*stats)]
         record = {
             "iter": i, "frames": (i + 1) * args.frames, "wins": wins.tolist(), "games": games,
+            "bot_wins": bot_wins,
             "frames_per_game": frames_per_game,
             "episode_reward": float(ep_rew.mean()) if ep_rew.numel() else None,
             "js_diversity": js_diversity(policy_net, obs, legal),
             "param_dist": param_distance(policy_net, shared),
             "loss_objective": mean_stats[0], "loss_critic": mean_stats[1], "loss_entropy": mean_stats[2],
             "phase": phase, "exchange": exchange, "distill_kl": distill_kl,
+            "bc_weight": bc_w, "kl_to_start": sum(kl_ref) / len(kl_ref) if kl_ref else None,
             "update_seconds": time.time() - t0,
         }
         log.write(json.dumps(record) + "\n")
@@ -440,7 +519,21 @@ def parse_args(argv=None):
     p.add_argument("--reward", default="simple")
     p.add_argument("--trading", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--save-every", type=int, default=10)
-    p.add_argument("--resume", help="checkpoint to start every agent from, e.g. the baseline; same --trading setting")
+    p.add_argument("--resume", help="checkpoint to start every agent from, e.g. the baseline. A no-trading "
+                                    "checkpoint also works with --trading: it is widened to the trade actions")
+    p.add_argument("--bots", nargs="*", default=[],
+                   help="Catanatron bots at the table in every game, at random seats, e.g. --bots value "
+                        "(1 value bot + 3 agents, as the baseline was trained). Bot seats give no training "
+                        "data; each agent learns from the games in which it has a seat. Default: none")
+    p.add_argument("--entropy", type=float, default=0.01,
+                   help="entropy bonus coefficient (the baseline was trained with 0)")
+    p.add_argument("--bc-weight", type=float, default=0.0,
+                   help="weight of KL(starting policy || policy) on legal moves, as in train.py; 0 = off")
+    p.add_argument("--bc-decay", type=float, default=1.0,
+                   help="--bc-weight is multiplied by this every iteration (1 = constant)")
+    p.add_argument("--new-action-bias", type=float, default=-5.0,
+                   help="--resume of a no-trading checkpoint with --trading: starting logit of the new trade "
+                        "actions (-5 -> offers ~26%% of the time when legal; -8 -> ~7%%; 0 -> ~72%%)")
     p.add_argument("--lr", type=float, default=3e-4, help="Adam learning rate (1e-4 is safer when resuming)")
     p.add_argument("--spot-features", action="store_true", help="agents see what each spot produces")
     p.add_argument("--spot-head", action="store_true",

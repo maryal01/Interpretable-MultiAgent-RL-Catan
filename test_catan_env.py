@@ -206,7 +206,8 @@ def test_illegal_policy_is_caught():
 
 
 # ------------------------------------------------------------------ reward
-@pytest.mark.parametrize("name, kwargs", [("initial", {}), ("simple", {"truncation": 0})])
+@pytest.mark.parametrize("name, kwargs", [("initial", {}), ("simple", {"truncation": 0}),
+                                          ("simple_trade", {"truncation": 0})])
 def test_trade_reward_only_pays_the_two_traders(name, kwargs):
     reward_fn = make_reward_fn(name, vp_weight=0, win=0, loss=0, trade_weight=1.0, **kwargs)  # trade part only
     core = CatanCore(CatanConfig(trading=True), reward_fn=reward_fn)

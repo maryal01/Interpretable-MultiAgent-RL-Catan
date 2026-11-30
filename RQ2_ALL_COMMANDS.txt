@@ -1,0 +1,240 @@
+# run 0 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_initial/runs/none_s0
+# run 1 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_initial/runs/none_s1
+# run 2 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_initial/runs/none_s2
+# run 3 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_initial/runs/shared_s0
+# run 4 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_initial/runs/shared_s1
+# run 5 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_initial/runs/shared_s2
+# run 6 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_initial/runs/blend_s0
+# run 7 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_initial/runs/blend_s1
+# run 8 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_initial/runs/blend_s2
+# run 9 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_initial/runs/distill_s0
+# run 10 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_initial/runs/distill_s1
+# run 11 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_initial/runs/distill_s2
+# run 12 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_s0
+# run 13 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_s1
+# run 14 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_s2
+# run 15 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_wins_s0
+# run 16 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_wins_s1
+# run 17 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_wins_s2
+# run 18 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_c2_s0
+# run 19 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_c2_s1
+# run 20 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_c2_s2
+# run 21 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_c10_s0
+# run 22 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_c10_s1
+# run 23 (array task 0: notrade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --no-trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_initial/runs/interleave_c10_s2
+# run 24 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_simple/runs/none_s0
+# run 25 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_simple/runs/none_s1
+# run 26 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_simple/runs/none_s2
+# run 27 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_simple/runs/shared_s0
+# run 28 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_simple/runs/shared_s1
+# run 29 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_simple/runs/shared_s2
+# run 30 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_simple/runs/blend_s0
+# run 31 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_simple/runs/blend_s1
+# run 32 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_simple/runs/blend_s2
+# run 33 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_simple/runs/distill_s0
+# run 34 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_simple/runs/distill_s1
+# run 35 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_simple/runs/distill_s2
+# run 36 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_s0
+# run 37 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_s1
+# run 38 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_s2
+# run 39 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_wins_s0
+# run 40 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_wins_s1
+# run 41 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_wins_s2
+# run 42 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_c2_s0
+# run 43 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_c2_s1
+# run 44 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_c2_s2
+# run 45 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_c10_s0
+# run 46 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_c10_s1
+# run 47 (array task 1: notrade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --no-trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/notrade_simple/runs/interleave_c10_s2
+# run 48 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_initial/runs/none_s0
+# run 49 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_initial/runs/none_s1
+# run 50 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_initial/runs/none_s2
+# run 51 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_initial/runs/shared_s0
+# run 52 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_initial/runs/shared_s1
+# run 53 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_initial/runs/shared_s2
+# run 54 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_initial/runs/blend_s0
+# run 55 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_initial/runs/blend_s1
+# run 56 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_initial/runs/blend_s2
+# run 57 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_initial/runs/distill_s0
+# run 58 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_initial/runs/distill_s1
+# run 59 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_initial/runs/distill_s2
+# run 60 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_s0
+# run 61 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_s1
+# run 62 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_s2
+# run 63 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_wins_s0
+# run 64 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_wins_s1
+# run 65 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_wins_s2
+# run 66 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_c2_s0
+# run 67 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_c2_s1
+# run 68 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_c2_s2
+# run 69 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_c10_s0
+# run 70 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_c10_s1
+# run 71 (array task 2: trade:initial)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward initial --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_initial/runs/interleave_c10_s2
+# run 72 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple/runs/none_s0
+# run 73 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple/runs/none_s1
+# run 74 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple/runs/none_s2
+# run 75 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple/runs/shared_s0
+# run 76 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple/runs/shared_s1
+# run 77 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple/runs/shared_s2
+# run 78 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple/runs/blend_s0
+# run 79 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple/runs/blend_s1
+# run 80 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple/runs/blend_s2
+# run 81 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple/runs/distill_s0
+# run 82 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple/runs/distill_s1
+# run 83 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple/runs/distill_s2
+# run 84 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_s0
+# run 85 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_s1
+# run 86 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_s2
+# run 87 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_wins_s0
+# run 88 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_wins_s1
+# run 89 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_wins_s2
+# run 90 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_c2_s0
+# run 91 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_c2_s1
+# run 92 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_c2_s2
+# run 93 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_c10_s0
+# run 94 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_c10_s1
+# run 95 (array task 3: trade:simple)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward simple --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple/runs/interleave_c10_s2
+# run 96 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/none_s0
+# run 97 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/none_s1
+# run 98 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange none --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/none_s2
+# run 99 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/shared_s0
+# run 100 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/shared_s1
+# run 101 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange shared --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/shared_s2
+# run 102 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/blend_s0
+# run 103 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/blend_s1
+# run 104 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange blend --every 10 --alpha 0.3 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/blend_s2
+# run 105 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/distill_s0
+# run 106 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/distill_s1
+# run 107 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange distill --every 10 --beta 1.0 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/distill_s2
+# run 108 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_s0
+# run 109 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_s1
+# run 110 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_s2
+# run 111 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_wins_s0
+# run 112 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_wins_s1
+# run 113 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 5 --decentral-iters 15 --central-weighting wins --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_wins_s2
+# run 114 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_c2_s0
+# run 115 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_c2_s1
+# run 116 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 2 --decentral-iters 18 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_c2_s2
+# run 117 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 0 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_c10_s0
+# run 118 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 1 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_c10_s1
+# run 119 (array task 4: trade:simple_trade)
+PYTHONHASHSEED=0 python train_rq2.py --exchange interleave --central-iters 10 --decentral-iters 10 --trading --reward simple_trade --resume baseline/baseline.pt --lr 1e-4 --iters 200 --seed 2 --threads 2 --out results/rq2_baseline/trade_simple_trade/runs/interleave_c10_s2
