@@ -5,10 +5,215 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import random
 
 import pytest
+from types import SimpleNamespace
 
 from summarize_leader_targeting import classify_decision, classify_file, format_summary, load_game_seeds, summarize_decisions
+
+
+def test_tile_production_counts_cities_and_excludes_self_from_opponent_total():
+    from assess_leader_targeting import tile_production
+    from catanatron.models.enums import CITY, SETTLEMENT
+    from catanatron.models.player import Color
+    tile = SimpleNamespace(resource="WOOD", number=6, nodes={0: 1, 1: 2, 2: 3})
+    board = SimpleNamespace(map=SimpleNamespace(land_tiles={(0, 0, 0): tile}),
+                            buildings={1: (Color.RED, CITY), 2: (Color.BLUE, SETTLEMENT)})
+    def score():
+        return tile_production(board, (0, 0, 0), Color.BLUE, [Color.RED, Color.BLUE])
+    assert score()["blocked_by_player"] == {"RED": 10/36, "BLUE": 5/36}
+    assert score()["opponent_blocked"] == 10/36
+    tile.resource, tile.number = None, None
+    assert score()["blocked_by_player"] == {"RED": 0, "BLUE": 0}
+
+
+@pytest.mark.parametrize("trading", [False, True])
+def test_logger_game_loop_matches_executed_robbers_with_trades(tmp_path, monkeypatch, trading):
+    import assess_leader_targeting as logger
+    from catanatron.models.enums import ActionType
+
+    captured = {}
+    original_new_game = logger.CatanCore.new_game
+    original_skip = logger.CatanCore.skip_forced_rejects
+
+    def new_game(core, seed, players):
+        game = original_new_game(core, seed, players)
+        captured["game"] = game
+        return game
+
+    def load(path, core):
+        captured["core"] = core
+        return core, 0
+
+    def policy(core, seat, n_agents, deterministic):
+        rng = random.Random(700 + seat)
+        def choose(obs, mask):
+            legal = [i for i, allowed in enumerate(mask) if allowed]
+            # Exercise real offers and responses, not merely the larger action space.
+            for kind in (ActionType.OFFER_TRADE, ActionType.ACCEPT_TRADE, ActionType.CONFIRM_TRADE):
+                candidates = [i for i in legal if core.action_table[i][0] == kind]
+                if candidates:
+                    return rng.choice(candidates)
+            return rng.choice(legal)
+        return choose
+
+    def skip(game):
+        before = len(game.state.action_records)
+        original_skip(game)
+        captured["forced_rejections"] = captured.get("forced_rejections", 0) + len(game.state.action_records) - before
+
+    monkeypatch.setattr(logger.CatanCore, "new_game", new_game)
+    monkeypatch.setattr(logger.CatanCore, "skip_forced_rejects", staticmethod(skip))
+    monkeypatch.setattr(logger, "load_policy_net", load)
+    monkeypatch.setattr(logger, "make_policy", policy)
+    monkeypatch.setattr(logger, "masked_policy_logits", lambda net, seat, n, obs, mask:
+                        logger.torch.zeros(len(mask)).masked_fill(~logger.torch.as_tensor(mask), float("-inf")))
+    checkpoint = tmp_path / "test.pt"
+    checkpoint.write_bytes(b"test checkpoint; loader replaced")
+    out = tmp_path / "run"
+    logger.run(checkpoint, 1, 20000, out, turn_limit=150, trading=trading, max_offers=1)
+    meta = json.loads((out / "metadata.json").read_text())
+    assert meta["config"]["trading"] is trading
+    assert meta["config"]["max_offers_per_turn"] == 1
+    assert meta["status"] == "complete"
+    records = captured["game"].state.action_records
+    robbers = [(i + 1, r.action) for i, r in enumerate(records) if r.action.action_type == ActionType.MOVE_ROBBER]
+    with (out / "robber_decisions.csv").open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == len(robbers) == meta["robber_decisions"] > 0
+    for row, (index, action) in zip(rows, robbers):
+        probabilities = json.loads(row["victim_probabilities"])
+        legal = json.loads(row["legal_robber_actions"])
+        assert float(row["chosen_action_probability"]) == pytest.approx(1 / len(legal))
+        for color, probability in probabilities.items():
+            assert probability == pytest.approx(sum(a["victim_color"] == color for a in legal) / len(legal))
+        assert sum(probabilities.values()) + float(row["no_theft_probability"]) == pytest.approx(1)
+        hands = json.loads(row["resource_cards_by_player"])
+        assert set(hands) == set(json.loads(row["turn_order"]))
+        assert all(type(n) is int and n >= 0 for n in hands.values())
+        if row["victim_color"]:
+            assert hands[row["victim_color"]] >= 1
+        assert int(row["decision_index"]) == index
+        assert row["actor_color"] == action.color.value
+        assert row["victim_color"] == (action.value[1].value if action.value[1] else "")
+    decisions = classify_file(out / "robber_decisions.csv")
+    assert load_game_seeds(out / "games.csv", decisions) == [20000]
+    offers = sum(r.action.action_type == ActionType.OFFER_TRADE for r in records)
+    assert (offers > 0) is trading
+    if trading:
+        assert captured["forced_rejections"] > 0
+
+
+def test_logger_trading_cli_and_invalid_offer_limit(tmp_path, monkeypatch):
+    import assess_leader_targeting as logger
+    calls = []
+    monkeypatch.setattr(logger, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(sys, "argv", ["assess_leader_targeting.py", "--checkpoint", "model.pt", "--trading", "--max-offers", "2"])
+    logger.main()
+    assert calls[0][1] == {"trading": True, "max_offers": 2, "policy_mode": "greedy", "policy_seed": 0}
+    monkeypatch.setattr(sys, "argv", ["assess_leader_targeting.py", "--checkpoint", "model.pt"])
+    logger.main()
+    assert calls[1][1] == {"trading": False, "max_offers": 1, "policy_mode": "greedy", "policy_seed": 0}
+
+
+def test_sampled_cli_options(monkeypatch):
+    import assess_leader_targeting as logger
+    calls = []
+    monkeypatch.setattr(logger, "run", lambda *args, **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(sys, "argv", ["assess_leader_targeting.py", "--checkpoint", "model.pt",
+                                     "--policy-mode", "sampled", "--policy-seed", "42"])
+    logger.main()
+    assert calls[0]["policy_mode"] == "sampled"
+    assert calls[0]["policy_seed"] == 42
+
+
+@pytest.mark.parametrize("options", [{"policy_mode": "random"}, {"policy_seed": -1},
+                                     {"policy_seed": 2**63}, {"policy_seed": 1.5}])
+def test_invalid_sampling_options_create_no_output(tmp_path, options):
+    from assess_leader_targeting import run
+    out = tmp_path / "run"
+    with pytest.raises(ValueError):
+        run(tmp_path / "missing.pt", 1, 0, out, **options)
+    assert not out.exists()
+
+
+def test_sampled_policy_uses_learned_probabilities_and_masks():
+    import numpy as np
+    import torch
+    from evaluate import make_policy
+
+    class FixedNet:
+        def __call__(self, obs):
+            # The illegal action has the highest logit; it must never be chosen.
+            return torch.tensor([[100.0, 0.0, float(np.log(4))]])
+
+    mask = np.array([False, True, True])
+    sampled = make_policy(FixedNet(), 0, 1, deterministic=False)
+    greedy = make_policy(FixedNet(), 0, 1, deterministic=True)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(42)
+        choices = [sampled(np.zeros(1), mask) for _ in range(2000)]
+    assert set(choices) == {1, 2}
+    assert 0.76 < choices.count(2) / len(choices) < 0.84  # learned 80%, not uniform 50%
+    assert greedy(np.zeros(1), mask) == 2
+
+
+def test_sampled_logger_repeatable_and_games_independent(tmp_path, monkeypatch):
+    import torch
+    import assess_leader_targeting as logger
+
+    captured_modes = []
+    original_make_policy = logger.make_policy
+
+    class UniformNet:
+        def __init__(self, core):
+            self.core = core
+        def __call__(self, obs):
+            return torch.zeros(self.core.n_agents, self.core.n_actions)
+
+    def load(path, core):
+        torch.rand(17)  # initialization must not influence the evaluation seed
+        return UniformNet(core), 0
+
+    def make(net, seat, n_agents, deterministic):
+        captured_modes.append(deterministic)
+        return original_make_policy(net, seat, n_agents, deterministic)
+
+    monkeypatch.setattr(logger, "load_policy_net", load)
+    monkeypatch.setattr(logger, "make_policy", make)
+    checkpoint = tmp_path / "test.pt"
+    checkpoint.write_bytes(b"test checkpoint; loader replaced")
+    first, repeat, standalone = (tmp_path / name for name in ("first", "repeat", "standalone"))
+    with torch.random.fork_rng(devices=[]):
+        for destination in (first, repeat):
+            torch.rand(37)
+            logger.run(checkpoint, 2, 40000, destination, turn_limit=30, trading=True,
+                       policy_mode="sampled", policy_seed=42)
+        logger.run(checkpoint, 1, 40001, standalone, turn_limit=30, trading=True,
+                   policy_mode="sampled", policy_seed=42)
+    assert captured_modes and not any(captured_modes)
+    for filename in ("games.csv", "robber_decisions.csv"):
+        assert (first / filename).read_bytes() == (repeat / filename).read_bytes()
+        with (first / filename).open(newline="") as stream:
+            second_game = [r for r in csv.DictReader(stream) if r["game_seed"] == "40001"]
+        with (standalone / filename).open(newline="") as stream:
+            isolated = list(csv.DictReader(stream))
+        assert second_game
+        for r in second_game:
+            r["game_index"] = "1"
+        assert second_game == isolated
+    meta = json.loads((first / "metadata.json").read_text())
+    assert meta["action_selection"] == "sampled" and meta["policy_seed"] == 42
+    assert "game_seed" in meta["policy_seed_rule"]
+
+
+def test_logger_rejects_negative_offer_limit_before_creating_output(tmp_path):
+    from assess_leader_targeting import run
+    output = tmp_path / "run"
+    with pytest.raises(ValueError, match="max_offers"):
+        run(tmp_path / "missing.pt", 1, 0, output, trading=True, max_offers=-1)
+    assert not output.exists()
 
 
 def make_row(scores=None, actor="C", victims=("A", "B"), chosen=0):
@@ -21,6 +226,20 @@ def make_row(scores=None, actor="C", victims=("A", "B"), chosen=0):
         "selected_tile": json.dumps(actions[chosen]["tile"]),
         "legal_robber_actions": json.dumps(actions),
     }
+
+
+def test_robber_choice_conditions_on_selected_tile():
+    row = make_row(victims=("A", "B", None))
+    forced = classify_decision(row, by_robber_choice=True)
+    assert forced["leader_only"] and not forced["victim_choice"]["eligible"]
+    actions = json.loads(row["legal_robber_actions"])
+    actions[1]["tile"] = actions[0]["tile"]
+    row.update(legal_robber_actions=json.dumps(actions), victim_color="B")
+    result = classify_decision(row, by_robber_choice=True)
+    assert result["placement"]["targeted_leader"] and not result["victim_choice"]["targeted_leader"]
+    assert not result["leader_only"]
+    assert result["placement"]["random_legal_action_leader_probability"] == 2 / 3
+    assert result["victim_choice"]["random_legal_action_leader_probability"] == 0.5
 
 
 @pytest.mark.parametrize("chosen,targeted", [(0, True), (1, True), (2, False), (3, False)])
@@ -111,8 +330,34 @@ def test_empty_csv_rejected(tmp_path):
         classify_file(path)
 
 
-def classified(row, seed=10000):
-    return {"game_seed": seed, "actor_color": row["actor_color"], **classify_decision(row)}
+def classified(row, seed=10000, *, by_vp_gap=False):
+    return {"game_seed": seed, "actor_color": row["actor_color"], **classify_decision(row, by_vp_gap=by_vp_gap)}
+
+
+def test_primary_vp_gap_partitions_eligible_decisions():
+    decisions = [classified(make_row(scores={"A": 5, "B": 1, "C": 5-gap},
+                                     chosen=gap % 2), seed=gap, by_vp_gap=True) for gap in range(5)]
+    summary = summarize_decisions(decisions, by_vp_gap=True, bootstrap_samples=100)
+    bands = summary["primary_by_vp_gap"]
+    assert [row["eligible_decisions"] for row in bands] == [1, 2, 1]
+    assert sum(row["observed_leader_targets"] for row in bands) == get_group(summary)["observed_leader_targets"]
+    assert bands[1]["excess_ci_95_pp"]["status"] == "ok"
+    assert bands[0]["excess_ci_95_pp"]["lower"] is None
+
+
+def test_game_phase_contrast_resamples_early_and_late_together():
+    decisions = []
+    for seed in (0, 1):
+        for vp in (3, 4, 5, 6):
+            row = make_row(scores={"A": vp, "B": 1, "C": 2}, chosen=seed)
+            decisions.append({"actor_color": "C", "game_seed": seed,
+                              **classify_decision(row, by_game_phase=True)})
+    result = summarize_decisions(decisions, by_game_phase=True, bootstrap_samples=100)
+    assert [r["eligible_decisions"] for r in result["primary_by_game_phase"]] == [2, 4, 2]
+    # Outcomes vary between games, but the early and late outcomes match within each game.
+    assert result["late_minus_early"] == dict(difference_pp=0, lower=0, upper=0, valid_resamples=100)
+    early_only = summarize_decisions(decisions[:1], by_game_phase=True, bootstrap_samples=10)
+    assert early_only["late_minus_early"] == dict(difference_pp=None, lower=None, upper=None, valid_resamples=0)
 
 
 def get_group(summary, measure="primary", actor=None):
