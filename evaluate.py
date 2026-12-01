@@ -179,13 +179,17 @@ def play_match(seats: Sequence, n_games: int = 100, config: CatanConfig = CatanC
 
     return MatchResult(labels, n_games, wins, truncated, float(np.mean(turns)), final_vps / n_games, robber, trade)
 
+def masked_policy_logits(policy_net, seat, n_agents, obs, mask):
+    x = torch.zeros(n_agents, obs.shape[0])
+    x[seat] = torch.as_tensor(obs)
+    with torch.no_grad():
+        logits = policy_net(x)[seat]
+    return logits.masked_fill(~torch.as_tensor(mask), float("-inf"))
+
+
 def make_policy(policy_net, seat, n_agents, deterministic=True):
     def policy(obs, mask):
-        x = torch.zeros(n_agents, obs.shape[0])
-        x[seat] = torch.as_tensor(obs)
-        with torch.no_grad():
-            logits = policy_net(x)[seat]
-        logits = logits.masked_fill(~torch.as_tensor(mask), float("-inf"))
+        logits = masked_policy_logits(policy_net, seat, n_agents, obs, mask)
         if deterministic:
             return int(logits.argmax())
         return int(torch.distributions.Categorical(logits=logits).sample())
