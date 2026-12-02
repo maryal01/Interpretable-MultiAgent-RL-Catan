@@ -19,3 +19,6 @@ dist/
 .idea/
 .vscode/
 *.swp
+
+# web demo: Catanatron UI fetched by demo/setup_ui.sh on Render
+catanatron-ui/
