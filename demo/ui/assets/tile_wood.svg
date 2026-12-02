@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 346 400">
+  <defs><clipPath id="hex"><path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z"/></clipPath></defs>
+  <path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z" fill="#3f7d3a"/>
+  <g clip-path="url(#hex)">
+    <rect x="114" y="140" width="8" height="14" fill="#5b3a1e"/>
+    <polygon points="118,110 92,144 144,144" fill="#2a5a28"/>
+    <polygon points="118,90 97,124 139,124" fill="#2a5a28"/>
+    <polygon points="118,72 103,106 133,106" fill="#2a5a28"/>
+    <rect x="169" y="105" width="8" height="14" fill="#5b3a1e"/>
+    <polygon points="173,75 147,109 199,109" fill="#2a5a28"/>
+    <polygon points="173,55 152,89 194,89" fill="#2a5a28"/>
+    <polygon points="173,37 158,71 188,71" fill="#2a5a28"/>
+    <rect x="224" y="140" width="8" height="14" fill="#5b3a1e"/>
+    <polygon points="228,110 202,144 254,144" fill="#2a5a28"/>
+    <polygon points="228,90 207,124 249,124" fill="#2a5a28"/>
+    <polygon points="228,72 213,106 243,106" fill="#2a5a28"/>
+    <rect x="91" y="315" width="8" height="14" fill="#5b3a1e"/>
+    <polygon points="95,285 69,319 121,319" fill="#2a5a28"/>
+    <polygon points="95,265 74,299 116,299" fill="#2a5a28"/>
+    <polygon points="95,247 80,281 110,281" fill="#2a5a28"/>
+    <rect x="146" y="345" width="8" height="14" fill="#5b3a1e"/>
+    <polygon points="150,315 124,349 176,349" fill="#2a5a28"/>
+    <polygon points="150,295 129,329 171,329" fill="#2a5a28"/>
+    <polygon points="150,277 135,311 165,311" fill="#2a5a28"/>
+    <rect x="201" y="345" width="8" height="14" fill="#5b3a1e"/>
+    <polygon points="205,315 179,349 231,349" fill="#2a5a28"/>
+    <polygon points="205,295 184,329 226,329" fill="#2a5a28"/>
+    <polygon points="205,277 190,311 220,311" fill="#2a5a28"/>
+    <rect x="251" y="300" width="8" height="14" fill="#5b3a1e"/>
+    <polygon points="255,270 229,304 281,304" fill="#2a5a28"/>
+    <polygon points="255,250 234,284 276,284" fill="#2a5a28"/>
+    <polygon points="255,232 240,266 270,266" fill="#2a5a28"/>
+  </g>
+  <path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z" fill="none" stroke="#151313" stroke-width="12" stroke-linejoin="round"/>
+</svg>

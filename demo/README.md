@@ -67,4 +67,6 @@ the spot head are read from it. Or point `DEMO_AGENT=/path/to/checkpoint.pt` at 
 - `server.py`: Catanatron's Flask server plus the agent, the 5 seat types, the training rules, the 4-player check, and
   a guard so the server never moves for a human.
 - `ui/HomePage.tsx`: the simplified home page (4 seat dropdowns and Start).
+- `ui/make_tiles.py` → `ui/assets/tile_*.svg`: board tiles in natural resource colours (forest, brick, pasture, wheat,
+  mountains, desert, sea). `setup_ui.sh` installs them and gives the resource cards and number tokens matching colours.
 - `setup_ui.sh`, `run_local.sh`, `export_agent.py`, `requirements.txt`; `../render.yaml` for Render.

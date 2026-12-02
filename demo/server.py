@@ -24,7 +24,6 @@ if "DATABASE_URL" not in os.environ:
 import catanatron.web.api as api  # noqa: E402
 from catanatron.game import Game  # noqa: E402
 from catanatron.registry import REGISTRY  # noqa: E402
-from catanatron.serialization import web_view  # noqa: E402
 from catanatron.web import create_app  # noqa: E402
 from catanatron.web.models import get_game_state  # noqa: E402
 from flask import Response, abort, request  # noqa: E402
@@ -48,9 +47,17 @@ class TrainingRulesGame(Game):
         self.state.development_listdeck = []
 
 
-_build_map = api.build_map
+def web_view(game, perspective=None):
+    """Catanatron's game payload for the UI, plus the colours our agent plays (the game log calls them AGENT)."""
+    view = _web_view(game, perspective)
+    view["agent_colors"] = [p.color.value for p in game.state.players if isinstance(p, RLAgent)]
+    return view
+
+
+_build_map, _web_view = api.build_map, api.web_view
 api.Game = TrainingRulesGame  # POST /api/games builds its game and map through these names
 api.build_map = lambda _template: _build_map("BASE")
+api.web_view = web_view
 app = create_app()
 
 
