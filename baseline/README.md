@@ -25,7 +25,8 @@ Full results in `EVALUATION.md`.
 
 # Stronger baseline: `baseline_new.pt`
 
-Same recipe as `baseline.pt`, plus two changes that fix where settlements go at the start, and a longer PPO stage:
+Same recipe as `baseline.pt`, plus two changes that fix where settlements go at the start, and a much longer PPO stage
+(updated 2026-12-02: now seed 0 after 6 PPO blocks; the previous version, seed 1 after 2 blocks, scored 5.21 / 5.24):
 - **Spot head** (`--spot-features --spot-head`): the agent sees what each of the 54 spots produces, and one small
   network shared by all spots scores each "settle here" move.
 - **Setup weight** (`--setup-weight 10`): in imitation, the starting placements count 10 times as much in the loss.
@@ -35,26 +36,31 @@ before) and starts with 4.50 resource types (3.75 before, value bots 4.72).
 
 How it was made (no trading):
 1. `train_imitation_learning.py --rounds 60 --no-trading --seed 0 --setup-weight 10 --spot-features --spot-head`
-2. `train.py --seed 1 --bots value --iters 500 --no-trading --lr 1e-4 --critic-warmup 50 --entropy 0 --bc-weight 0.2
+2. `train.py --seed 0 --bots value --iters 500 --no-trading --lr 1e-4 --critic-warmup 50 --entropy 0 --bc-weight 0.2
    --bc-decay 0.995 --spot-features --spot-head --own-move-decay --resume <imitation iter_0059.pt>`
-3. 500 more PPO iterations, same settings but no critic warm-up: `train.py --seed 1 --bots value --iters 500
-   --no-trading --lr 1e-4 --critic-warmup 0 --entropy 0 --bc-weight 0.2 --bc-decay 0.995 --spot-features --spot-head
-   --own-move-decay --resume <step 2 iter_0499.pt>` (the learning rate starts over and the KL penalty now pulls
-   toward the step-2 policy).
+3. Five more 500-iteration blocks, each resuming the previous block's final, same settings but no critic warm-up:
+   `train.py --seed 0 --bots value --iters 500 --no-trading --lr 1e-4 --critic-warmup 0 --entropy 0 --bc-weight 0.2
+   --bc-decay 0.995 --spot-features --spot-head --own-move-decay --resume <previous block iter_0499.pt>` (each block
+   restarts the learning rate, and the KL penalty pulls toward that block's start policy). `baseline_new.pt` is the
+   final of block 6 (`spothead_notrade_stage1ext5_s0`). Blocks 2-5 each gained +0.09 to +0.16 VP (paired, z > 3);
+   block 6 gained +0.05 (z 1.7), so 1-bot training has about leveled off.
 
 Results vs 3 value bots, 2000 games, every checkpoint on the same games (so differences are paired):
 
 | Checkpoint | Games 0-1999: VP / win | Games 2000-3999: VP / win |
 |---|---|---|
-| `baseline_new.pt` (step 3, seed 1) | 5.21 / 19.7% | 5.24 / 20.8% |
-| step 3, seed 0 | 5.17 / 20.2% | 5.23 / 19.8% |
+| `baseline_new.pt` (seed 0, block 6) | 5.59 / 27.0% | 5.60 / 28.5% |
+| seed 0, block 5 | 5.57 / 27.3% | 5.52 / 26.5% |
+| seed 0, block 3 | 5.34 / 22.8% | 5.32 / 22.3% |
+| previous `baseline_new.pt` (seed 1, block 2) | 5.21 / 19.7% | 5.24 / 20.8% |
+| seed 0, block 2 | 5.17 / 20.2% | 5.23 / 19.8% |
 | step 2 only, seed 1 | 5.06 / 18.3% | 5.10 / 18.9% |
 | step 2 only, seed 0 | 5.03 / 18.1% | 5.05 / 17.5% |
 | `baseline.pt` | 4.71 / 13.2% | 4.60 / 11.3% |
 
-`baseline_new.pt` minus `baseline.pt`: +0.50 ±0.11 VP and +6.6 points of win rate on games 0-1999, +0.65 ±0.11 VP
-and +9.4 points on games 2000-3999. Step 3 adds +0.14 ±0.08 VP over step 2 on both seeds and both game sets (+0.18 for
-seed 0 on games 2000-3999); games 2000-3999 were not used to pick anything. It still starts with 4.50 resource types.
+`baseline_new.pt` beats `baseline.pt` by about 0.9-1.0 VP and wins 27-28% of games against 3 value bots, above the
+25% of an equal player. It was picked as the best mean over all 4000 games among the finished blocks, so its own
+numbers are slightly optimistic; differences under ~0.08 VP are noise. It still starts with 4.50 resource types.
 After step 2, the seed-0 run won 96.5% of 400 games against 3 victory_point bots. Numbers from different game sets
 (like 4.67 above) are not comparable with these.
 
