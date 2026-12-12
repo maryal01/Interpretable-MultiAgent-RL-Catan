@@ -12,7 +12,7 @@ import dataclasses
 import pathlib
 import torch
 from torchrl.modules import MultiAgentMLP
-from catan_env import CatanConfig, CatanCore
+from catan_env import CatanConfig, CatanCore, SpotHead
 from evaluate import BOTS, make_policy, play_match
 
 CONFIG = CatanConfig(num_players=4, map_type="BASE", vps_to_win=8)
@@ -29,11 +29,15 @@ def load_policy_net(path, core):
         activation_class=torch.nn.Tanh,
     )
     ckpt = torch.load(path, map_location="cpu")
+    if ckpt.get("spot_head"):  # trained with --spot-head (and so with --spot-features)
+        if not core.config.spot_features:
+            raise SystemExit(f"{path} was trained with --spot-head: pass --spot-features")
+        net = SpotHead(net, core)
     try:
         net.load_state_dict(ckpt["policy"])
     except (RuntimeError, ValueError) as e:
         raise SystemExit(f"{path} does not fit a network with {core.obs_dim} inputs and {core.n_actions} actions. "
-                         "Pass --trading if (and only if) it was trained with trading=True.") from e
+                         "Pass --trading, --spot-features and --need-features if (and only if) it was trained with them.") from e
     net.eval()
     return net, ckpt["iteration"]
 
@@ -43,12 +47,15 @@ def main():
     parser.add_argument("--seats", nargs="+", default=["this", "random", "random", "random"])
     parser.add_argument("--games", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
-    # These two must match the CatanConfig the checkpoints were trained with.
+    # These three must match the CatanConfig the checkpoints were trained with.
     parser.add_argument("--trading", action="store_true")
     parser.add_argument("--max-offers", type=int, default=CONFIG.max_offers_per_turn)
+    parser.add_argument("--spot-features", action="store_true")
+    parser.add_argument("--need-features", action="store_true")
     args = parser.parse_args()
 
-    config = dataclasses.replace(CONFIG, trading=args.trading, max_offers_per_turn=args.max_offers)
+    config = dataclasses.replace(CONFIG, trading=args.trading, max_offers_per_turn=args.max_offers,
+                                 spot_features=args.spot_features, need_features=args.need_features)
     core = CatanCore(config)
     n = core.n_agents
     if len(args.seats) != n:

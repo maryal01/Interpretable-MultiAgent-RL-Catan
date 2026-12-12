@@ -19,3 +19,5 @@ dist/
 .idea/
 .vscode/
 *.swp
+poster_figures
+report
