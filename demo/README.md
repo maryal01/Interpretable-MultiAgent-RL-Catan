@@ -7,9 +7,7 @@ is **RL agent (ours)**, **Human**, **Value Function** (the value bot), **Weighte
   **Playing as …**, then click the board). The UI allows one Human per game.
 - With only bots the game plays itself, one move every 0.3 s, so you can watch it.
 
-The agent is `demo/agent.pt`: checkpoint `spothead_notrade_stage1ext5_s0/iter_0499.pt`, the best finished model on
-2026-12-02 (5.60 VP and 27.7% wins against 3 value bots over 4000 paired games; through this demo's wrapper:
-5.66 ± 0.24 VP and 30.0% ± 5.8 wins in 240 games).
+The agent is `demo/agent.pt`: checkpoint `spothead_notrade_2bots_ext3_s1/iter_0499.pt` (seed 1: imitation, 3 PPO blocks vs 1 value bot, then 4 vs 2 value bots), the best finished model on 2026-12-02: 5.73 VP and 30.6% wins against 3 value bots over 4000 paired games.
 
 ## Rules
 
