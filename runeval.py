@@ -50,9 +50,12 @@ def main():
     # These three must match the CatanConfig the checkpoints were trained with.
     parser.add_argument("--trading", action="store_true")
     parser.add_argument("--max-offers", type=int, default=CONFIG.max_offers_per_turn)
-    parser.add_argument("--spot-features", action="store_true")
+    parser.add_argument("--spot-features", action="store_true", help="on by itself when a checkpoint was trained with it")
     parser.add_argument("--need-features", action="store_true")
     args = parser.parse_args()
+    paths = [args.checkpoint] + [w for w in args.seats if w not in BOTS and w != "this"]
+    if any(torch.load(p, map_location="cpu").get("spot_features") for p in paths):
+        args.spot_features = True  # e.g. baseline_new.pt: the network's input comes from the checkpoint
 
     config = dataclasses.replace(CONFIG, trading=args.trading, max_offers_per_turn=args.max_offers,
                                  spot_features=args.spot_features, need_features=args.need_features)

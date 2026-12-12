@@ -594,14 +594,15 @@ class SpotHead(torch.nn.Module):
     input is the spot's 5 spot features plus the 5 cards per roll the player already gets, so it can learn both
     "a rich spot" and "a spot with what I lack", and what it learns about one spot holds for every spot and map.
     The output layer starts at zero, so a new SpotHead behaves exactly like the MLP it wraps.
-    Needs spot_features in the observation."""
+    Needs spot_features in the observation. share_params=True: one spot scorer for all agents (for a shared MLP)."""
 
-    def __init__(self, mlp: torch.nn.Module, core: "CatanCore", hidden: int = 32):
+    def __init__(self, mlp: torch.nn.Module, core: "CatanCore", hidden: int = 32, share_params: bool = False):
         super().__init__()
         if not core.config.spot_features:
             raise ValueError("SpotHead needs CatanConfig(spot_features=True)")
         names, spots, n = core.feature_names, core._spots, core.n_agents
-        self.mlp = mlp
+        self.mlp, self.n_agents = mlp, n
+        n = 1 if share_params else n  # a shared scorer keeps a leading dimension of 1, expanded in forward
         idx = lambda ks: torch.tensor([names.index(k) for k in ks])
         self.register_buffer("spot_idx", idx(f"SPOT{s}_{r}" for s in spots for r in RESOURCES))
         self.register_buffer("settle_idx", idx(f"NODE{s}_P0_SETTLEMENT" for s in spots))  # P0 = me
@@ -617,8 +618,10 @@ class SpotHead(torch.nn.Module):
         spot = obs[..., self.spot_idx].unflatten(-1, (-1, len(RESOURCES)))  # [..., n, 54, 5]
         owned = obs[..., self.settle_idx] + 2 * obs[..., self.city_idx]  # [..., n, 54]
         mine = (owned.unsqueeze(-1) * spot).sum(-2, keepdim=True).expand_as(spot)  # my cards per roll, [..., n, 54, 5]
-        h = torch.tanh(torch.einsum("...asi,aih->...ash", torch.cat([spot, mine], -1), self.w1) + self.b1.unsqueeze(-2))
-        score = torch.einsum("...ash,ah->...as", h, self.w2)  # [..., n, 54]
+        a = obs.shape[-2]
+        w1, b1, w2 = self.w1.expand(a, -1, -1), self.b1.expand(a, -1), self.w2.expand(a, -1)
+        h = torch.tanh(torch.einsum("...asi,aih->...ash", torch.cat([spot, mine], -1), w1) + b1.unsqueeze(-2))
+        score = torch.einsum("...ash,ah->...as", h, w2)  # [..., n, 54]
         return logits.index_add(-1, self.action_idx, score)
 
 

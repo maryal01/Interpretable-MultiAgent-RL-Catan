@@ -206,7 +206,8 @@ def test_illegal_policy_is_caught():
 
 
 # ------------------------------------------------------------------ reward
-@pytest.mark.parametrize("name, kwargs", [("initial", {}), ("simple", {"truncation": 0})])
+@pytest.mark.parametrize("name, kwargs", [("initial", {}), ("simple", {"truncation": 0}),
+                                          ("simple_trade", {"truncation": 0})])
 def test_trade_reward_only_pays_the_two_traders(name, kwargs):
     reward_fn = make_reward_fn(name, vp_weight=0, win=0, loss=0, trade_weight=1.0, **kwargs)  # trade part only
     core = CatanCore(CatanConfig(trading=True), reward_fn=reward_fn)
@@ -436,3 +437,35 @@ def test_imitation_setup_weight_marks_only_starting_placements(tmp_path):
         assert (weight == 10.0).sum() == 4 and (weight == 1.0).sum() == len(weight) - 4
     il.train(rounds=1, games=1, keep=1, epochs=1, trading=False, setup_weight=5.0, ckpt_dir=str(tmp_path))
     assert torch.load(tmp_path / "iter_0000.pt", weights_only=False)["setup_weight"] == 5.0
+
+
+def test_rq2_spot_head_checkpoints_round_trip_shared_and_independent():
+    """train_rq2.py with --spot-head: a train.py-format checkpoint loads into independent and shared networks, the
+    shared one acts as agent 0 on every seat, and exporting gives back train.py's format."""
+    from catan_env import SpotHead
+    from train_rq2 import agent_params, export_policy, import_policy
+    core = CatanCore(CatanConfig(trading=False, spot_features=True))
+    torch.manual_seed(0)
+    mlp = lambda shared: MultiAgentMLP(n_agent_inputs=core.obs_dim, n_agent_outputs=core.n_actions, n_agents=4,
+                                       centralised=False, share_params=shared, depth=2, num_cells=16)
+    src = SpotHead(mlp(False), core)
+    with torch.no_grad():
+        src.w2.normal_()
+    sd = src.state_dict()
+    game = core.new_game(3)
+    rng = np.random.default_rng(0)
+    for _ in range(9):
+        core.apply(game, core.current_agent(game), int(rng.choice(core.legal_indices(game))))
+    obs = torch.as_tensor(np.stack([core.observation(game, i) for i in range(4)]))
+    with torch.no_grad():
+        for shared in (False, True):
+            net = SpotHead(mlp(shared), core, share_params=shared)
+            net.load_state_dict(import_policy(sd, shared, net))
+            out = export_policy(net, shared, 4)
+            assert out.keys() == sd.keys() and all(out[k].shape == sd[k].shape for k in sd)
+            assert len(agent_params(net)) == 9  # 3 MLP layers x (weight, bias) + the spot scorer's w1, b1, w2
+            for i in range(4):  # seat i's observation through this network vs the source's agent (0 when shared)
+                a = 0 if shared else i
+                assert torch.allclose(net(obs)[i], src(obs[i].expand(4, -1))[a], atol=1e-5)
+            if shared:
+                assert all(torch.equal(out[k][0], out[k][3]) for k in ("w1", "b1", "w2", "mlp.params.0.weight"))

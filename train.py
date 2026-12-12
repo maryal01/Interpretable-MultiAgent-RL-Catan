@@ -335,14 +335,19 @@ if __name__ == "__main__":
     p.add_argument("--lmbda", type=float, default=0.9, help="GAE lambda; higher = credit reaches further back")
     p.add_argument("--resume", help="checkpoint to start from (same --trading setting)")
     p.add_argument("--own-move-decay", action="store_true", help="credit fades only on an agent's own moves")
-    p.add_argument("--spot-features", action="store_true", help="agents see what each spot produces")
+    p.add_argument("--spot-features", action="store_true",
+                   help="agents see what each spot produces (on by itself when --resume has it)")
     p.add_argument("--spot-head", action="store_true", help="score each settlement spot with one shared network; "
-                   "needs --spot-features")
+                   "needs --spot-features (on by itself when --resume has it)")
     p.add_argument("--need-features", action="store_true",
                    help="agents see their cards per roll of each resource and what they lack for a settlement / city")
     p.add_argument("--trade-need-weight", type=float, default=0.0,
                    help="reward per card gained in a trade (player or bank) of a resource the trader doesn't produce")
     a = p.parse_args()
+    if a.resume:  # a resumed network's input and layout come from its checkpoint (e.g. baseline_new.pt: no flags needed)
+        ckpt = torch.load(a.resume, map_location="cpu")
+        a.spot_features = a.spot_features or bool(ckpt.get("spot_features"))
+        a.spot_head = a.spot_head or bool(ckpt.get("spot_head"))
     train(n_iters=a.iters, frames_per_batch=a.frames, ckpt_dir=a.ckpt_dir, reward=a.reward, trading=a.trading, seed=a.seed,
           bots=a.bots, lr_decay=a.lr_decay, trade_weight=a.trade_weight,
           production_weight=a.production_weight, diversity_weight=a.diversity_weight, lmbda=a.lmbda, resume=a.resume,

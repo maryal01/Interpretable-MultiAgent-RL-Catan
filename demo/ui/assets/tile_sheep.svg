@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 346 400">
+  <defs><clipPath id="hex"><path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z"/></clipPath></defs>
+  <path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z" fill="#9cc95a"/>
+  <g clip-path="url(#hex)">
+    <path d="M0,165 C60,120 120,125 173,150 C226,125 286,120 346,165 L346,0 L0,0 Z" fill="#8ab84b"/>
+    <path d="M0,255 C70,295 120,290 173,265 C230,295 290,290 346,250 L346,400 L0,400 Z" fill="#8ab84b"/>
+    <ellipse cx="118" cy="112" rx="21" ry="14" fill="#f4f1e8"/>
+    <circle cx="138" cy="107" r="7.5" fill="#3a3936"/>
+    <line x1="109" y1="124" x2="109" y2="134" stroke="#3a3936" stroke-width="4"/>
+    <line x1="127" y1="124" x2="127" y2="134" stroke="#3a3936" stroke-width="4"/>
+    <ellipse cx="226" cy="100" rx="21" ry="14" fill="#f4f1e8"/>
+    <circle cx="246" cy="95" r="7.5" fill="#3a3936"/>
+    <line x1="217" y1="112" x2="217" y2="122" stroke="#3a3936" stroke-width="4"/>
+    <line x1="235" y1="112" x2="235" y2="122" stroke="#3a3936" stroke-width="4"/>
+    <ellipse cx="173" cy="135" rx="21" ry="14" fill="#f4f1e8"/>
+    <circle cx="193" cy="130" r="7.5" fill="#3a3936"/>
+    <line x1="164" y1="147" x2="164" y2="157" stroke="#3a3936" stroke-width="4"/>
+    <line x1="182" y1="147" x2="182" y2="157" stroke="#3a3936" stroke-width="4"/>
+    <ellipse cx="105" cy="318" rx="21" ry="14" fill="#f4f1e8"/>
+    <circle cx="125" cy="313" r="7.5" fill="#3a3936"/>
+    <line x1="96" y1="330" x2="96" y2="340" stroke="#3a3936" stroke-width="4"/>
+    <line x1="114" y1="330" x2="114" y2="340" stroke="#3a3936" stroke-width="4"/>
+    <ellipse cx="245" cy="312" rx="21" ry="14" fill="#f4f1e8"/>
+    <circle cx="265" cy="307" r="7.5" fill="#3a3936"/>
+    <line x1="236" y1="324" x2="236" y2="334" stroke="#3a3936" stroke-width="4"/>
+    <line x1="254" y1="324" x2="254" y2="334" stroke="#3a3936" stroke-width="4"/>
+    <ellipse cx="172" cy="352" rx="21" ry="14" fill="#f4f1e8"/>
+    <circle cx="192" cy="347" r="7.5" fill="#3a3936"/>
+    <line x1="163" y1="364" x2="163" y2="374" stroke="#3a3936" stroke-width="4"/>
+    <line x1="181" y1="364" x2="181" y2="374" stroke="#3a3936" stroke-width="4"/>
+  </g>
+  <path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z" fill="none" stroke="#151313" stroke-width="12" stroke-linejoin="round"/>
+</svg>

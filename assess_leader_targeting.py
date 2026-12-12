@@ -4,6 +4,14 @@ Example:
     python assess_leader_targeting.py --checkpoint checkpoints/iter_0399.pt \
         --games 10 --seed 10000 --output-dir logs/rq1_run1
 
+For a trading-trained checkpoint, add --trading --max-offers 1 (or the
+offer limit used in training). Trading is disabled by default for older models.
+Actions are greedy by default. Use --policy-mode sampled --policy-seed 0 to
+sample the learned masked action probabilities on every policy decision.
+The sampling seed is reset per game to (policy_seed + game_seed) modulo 2**63,
+independently of earlier game lengths. This is separate from the training seed
+and the game seed. Set PYTHONHASHSEED=0 for repeatable engine action ordering.
+
 Leader means the unique highest-visible-VP opponent immediately before a move.
 All robber decisions are retained, including ties and moves without a victim.
 The random baseline is uniform over ALL legal robber actions (tile/victim pairs),
@@ -20,16 +28,17 @@ from datetime import datetime, timezone
 import hashlib
 from importlib.metadata import version
 import json
+import os
 from pathlib import Path
 
 import torch
 
-from catanatron.models.enums import ActionType
+from catanatron.models.enums import ActionType, CITY
 from catanatron.observer import GameObserver
-from catanatron.state_functions import get_visible_victory_points
+from catanatron.state_functions import get_visible_victory_points, player_num_resource_cards
 
 from catan_env import CatanCore
-from evaluate import PolicyPlayer, make_policy
+from evaluate import PolicyPlayer, make_policy, masked_policy_logits
 from runeval import CONFIG, load_policy_net
 
 
@@ -43,7 +52,8 @@ DECISION_FIELDS = [
     "alternative_opponent_reachable", "informative_victim_choice",
     "targeted_unique_leader", "legal_robber_action_count",
     "legal_leader_action_count", "random_legal_action_leader_probability",
-    "legal_robber_actions",
+    "legal_robber_actions", "legal_tile_production", "resource_cards_by_player",
+    "chosen_action_probability", "victim_probabilities", "no_theft_probability",
 ]
 GAME_FIELDS = [
     "game_index", "game_seed", "turn_order", "winner_color", "terminated",
@@ -54,6 +64,22 @@ GAME_FIELDS = [
 
 def json_cell(value):
     return json.dumps(value, separators=(",", ":"))
+
+
+def tile_production(board, coordinate, actor, colors):
+    """Gross potential resources blocked on one roll, assuming bank supply."""
+    tile = board.map.land_tiles[coordinate]
+    ways = 6 - abs(7 - tile.number) if tile.resource is not None else 0
+    units = dict.fromkeys(colors, 0)
+    for node in tile.nodes.values():
+        if node in board.buildings:
+            owner, kind = board.buildings[node]
+            units[owner] += 2 if kind == CITY else 1
+    return {
+        "tile": coordinate, "number": tile.number, "resource": tile.resource,
+        "blocked_by_player": {c.value: n * ways / 36 for c, n in units.items()},
+        "opponent_blocked": sum(n for c, n in units.items() if c != actor) * ways / 36,
+    }
 
 
 def robber_decision_row(game, action, *, game_index, game_seed, agent_colors):
@@ -95,7 +121,14 @@ table, whose color labels stand for positions relative to the actor.
             if victim is not None else ""
         ),
         "selected_tile": json_cell(tile),
+        "legal_tile_production": json_cell([
+            tile_production(game.state.board, coordinate, action.color, order)
+            for coordinate in dict.fromkeys(a.value[0] for a in legal)
+        ]),
         "visible_vps": json_cell({color.value: vp for color, vp in visible.items()}),
+        "resource_cards_by_player": json_cell({
+            color.value: player_num_resource_cards(game.state, color) for color in order
+        }),
         "overall_leaders": json_cell([color.value for color, vp in visible.items() if vp == max(visible.values())]),
         "opponent_leaders": json_cell([color.value for color in leaders]),
         "unique_opponent_leader": leader.value if leader is not None else "",
@@ -120,7 +153,8 @@ table, whose color labels stand for positions relative to the actor.
 class RobberDecisionLogger(GameObserver):
     """Capture before execution, then write only after execution succeeds."""
 
-    def __init__(self, writer, *, game_index, game_seed, agent_colors):
+    def __init__(self, writer, *, game_index, game_seed, agent_colors, core, net):
+        self.core, self.net = core, net
         self.writer = writer
         self.game_index = game_index
         self.game_seed = game_seed
@@ -133,6 +167,22 @@ class RobberDecisionLogger(GameObserver):
             game, action, game_index=self.game_index, game_seed=self.game_seed,
             agent_colors=self.agent_colors,
         )
+
+        if self.pending is not None:
+            seat = self.agent_colors.index(action.color)
+            mask = self.core.legal_action_mask(game, seat)
+            probs = masked_policy_logits(self.net, seat, self.core.n_agents,
+                                         self.core.observation(game, seat), mask).softmax(-1)
+            victims = {c.value: 0.0 for c in self.agent_colors if c != action.color}
+            no_theft = 0.0
+            for index in mask.nonzero()[0]:
+                _, victim = self.core.index_to_action(game, int(index), seat).value
+                if victim is None:
+                    no_theft += float(probs[index])
+                else:
+                    victims[victim.value] += float(probs[index])
+            self.pending.update(chosen_action_probability=float(probs[self.core.action_to_index(game, action)]),
+                                victim_probabilities=json_cell(victims), no_theft_probability=no_theft)
 
     def commit(self):
         if self.pending is not None:
@@ -149,7 +199,8 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def run(checkpoint, games, seed, output_dir, turn_limit=1000):
+def run(checkpoint, games, seed, output_dir, turn_limit=1000, *, trading=False, max_offers=1,
+        policy_mode="greedy", policy_seed=0):
     if games < 1 or turn_limit < 1 or seed < 0:
         raise ValueError("games and turn_limit must be positive; seed must be nonnegative")
     checkpoint = Path(checkpoint).resolve()
@@ -157,13 +208,22 @@ def run(checkpoint, games, seed, output_dir, turn_limit=1000):
     if output_dir.exists():
         raise FileExistsError(f"Choose a new output directory; {output_dir} already exists")
 
-    config = replace(CONFIG, turn_limit=turn_limit)
+    if max_offers < 0:
+        raise ValueError("max_offers must be nonnegative")
+    if policy_mode not in ("greedy", "sampled"):
+        raise ValueError("policy_mode must be greedy or sampled")
+    if type(policy_seed) is not int or not 0 <= policy_seed < 2**63:
+        raise ValueError("policy_seed must be an integer in [0, 2**63)")
+    config = replace(CONFIG, turn_limit=turn_limit, trading=trading, max_offers_per_turn=max_offers)
     core = CatanCore(config)
     torch.set_num_threads(1)
     net, iteration = load_policy_net(checkpoint, core)
-    policies = [make_policy(net, i, core.n_agents, deterministic=True) for i in range(core.n_agents)]
+    policies = [make_policy(net, i, core.n_agents, deterministic=policy_mode == "greedy")
+                for i in range(core.n_agents)]
     metadata = {
-        "schema_version": 1,
+        "schema_version": 4,
+        "resource_cards_by_player_definition": "Pre-theft total resource cards in each hand, excluding development cards.",
+        "production_definition": "Pre-move gross expected resources blocked on the destination per roll, assuming bank supply. Settlement=1, city=2, desert=0. Opponent total excludes the actor.",
         "status": "incomplete",
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "checkpoint": str(checkpoint),
@@ -171,7 +231,11 @@ def run(checkpoint, games, seed, output_dir, turn_limit=1000):
         "checkpoint_iteration": int(iteration),
         "script_sha256": file_sha256(__file__),
         "config": asdict(config),
-        "policy_mode": "greedy masked actions; all four checkpoint policies in self-play",
+        "policy_mode": f"{policy_mode} masked actions; all four checkpoint policies in self-play",
+        "action_selection": policy_mode,
+        "policy_seed": policy_seed if policy_mode == "sampled" else None,
+        "policy_seed_rule": "(policy_seed + game_seed) % 2**63; reset PyTorch RNG before each game" if policy_mode == "sampled" else None,
+        "python_hash_seed": os.environ.get("PYTHONHASHSEED"),
         "agent_colors": [color.value for color in core.colors],
         "games_requested": games,
         "first_game_seed": seed,
@@ -195,16 +259,21 @@ def run(checkpoint, games, seed, output_dir, turn_limit=1000):
         games_writer.writeheader()
         for index in range(games):
             game_seed = seed + index
+            if policy_mode == "sampled":
+                torch.manual_seed((policy_seed + game_seed) % 2**63)
             players = [PolicyPlayer(color, core, policy) for color, policy in zip(core.colors, policies)]
             game = core.new_game(game_seed, players=players)
             logger = RobberDecisionLogger(
                 decisions_writer, game_index=index + 1, game_seed=game_seed,
-                agent_colors=core.colors,
+                agent_colors=core.colors, core=core, net=net,
             )
             game.watch(logger)
             while not core.is_over(game):
                 game.play_tick()
                 logger.commit()
+                # Commit first: automatically rejected trades notify observers
+                # too and must not replace a pending executed robber decision.
+                core.skip_forced_rejects(game)
             winner = game.winning_color()
             terminated, truncated = core.status(game)
             games_writer.writerow({
@@ -237,9 +306,17 @@ def main():
     parser.add_argument("--seed", type=int, default=0, help="First game seed; later games use consecutive seeds.")
     parser.add_argument("--output-dir", type=Path, default=Path("logs/rq1"), help="New directory for CSVs and metadata; existing directories are not overwritten.")
     parser.add_argument("--turn-limit", type=int, default=1000)
+    parser.add_argument("--trading", action="store_true", help="Enable only for a checkpoint trained with trading.")
+    parser.add_argument("--max-offers", type=int, default=1, help="Maximum trade offers per turn; must match training (default: 1).")
+    parser.add_argument("--policy-mode", choices=("greedy", "sampled"), default="greedy",
+                        help="Choose the highest-scoring legal action or sample learned legal-action probabilities.")
+    parser.add_argument("--policy-seed", type=int, default=0,
+                        help="Action-sampling seed offset, separate from training/game seeds; unused in greedy mode.")
     args = parser.parse_args()
     try:
-        run(args.checkpoint, args.games, args.seed, args.output_dir, args.turn_limit)
+        run(args.checkpoint, args.games, args.seed, args.output_dir, args.turn_limit,
+            trading=args.trading, max_offers=args.max_offers,
+            policy_mode=args.policy_mode, policy_seed=args.policy_seed)
     except (ValueError, FileNotFoundError, FileExistsError) as error:
         parser.exit(2, f"Error: {error}\n")
 
