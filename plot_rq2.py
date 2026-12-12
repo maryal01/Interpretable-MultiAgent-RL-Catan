@@ -110,7 +110,7 @@ def load(rdir: Path, opponent: str):
             if r["run"] in runs and r["opponent"] == opponent:
                 runs[r["run"]]["eval"][int(r["iteration"])][int(r["agent"])] = float(r["win_rate"])
     conds = defaultdict(list)
-    for name, r in runs.items():
+    for r in runs.values():
         conds[r["cond"]].append(r)
     order = sorted(conds, key=lambda c: (ORDER.index(c) if c in ORDER else len(ORDER), c))
     return runs, {c: conds[c] for c in order}
@@ -131,7 +131,7 @@ def legend_handles(shown, conds):
                        markeredgecolor=SURFACE, markeredgewidth=1.5, label=c) for c in shown]
 
 
-def finish(fig, ax, path, conds, title, subtitle, legend=True, shown=None):
+def finish(fig, path, conds, title, subtitle, legend=True, shown=None):
     """Title + wrapped subtitle at figure level; legend (bottom) only for conditions drawn."""
     import textwrap
     width_chars = int(fig.get_figwidth() * 15)
@@ -200,7 +200,7 @@ def fig_learning_curves(conds, out, threshold):
     ax.set_ylabel("win rate vs 3 random bots")
     ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
     label_line_ends(ax, ends)
-    finish(fig, ax, out / "1_learning_curves.png", conds, "Learning speed",
+    finish(fig, out / "1_learning_curves.png", conds, "Learning speed",
            f"Mean win rate of the 4 agents vs random bots; band = 95% CI, {seeds_note(conds)}", shown=shown)
 
 
@@ -241,7 +241,7 @@ def fig_per_iteration(conds, out, key, fname, title, subtitle, ylabel, k=5):
     label_line_ends(ax, ends)
     if spans:
         subtitle += f"; gray = `{ic}` centralised phases"
-    finish(fig, ax, out / fname, conds, title, subtitle + f", {seeds_note(conds)}")
+    finish(fig, out / fname, conds, title, subtitle + f", {seeds_note(conds)}")
 
 
 def fig_tradeoff(conds, out):
@@ -265,7 +265,7 @@ def fig_tradeoff(conds, out):
     ax.set_ylabel("learning speed (mean win rate over training)")
     ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
     ax.text(0.99, 0.99, "fast and distinct", transform=ax.transAxes, ha="right", va="top", color=MUTED, fontsize=9)
-    finish(fig, ax, out / "3_tradeoff.png", conds, "Speed vs diversity",
+    finish(fig, out / "3_tradeoff.png", conds, "Speed vs diversity",
            f"Small = one run, large = condition mean with 95% CI; {seeds_note(conds)}", shown=shown)
 
 
@@ -291,7 +291,7 @@ def fig_agent_spread(conds, out):
     ax.grid(axis="x", visible=False)
     ax.set_ylabel("final win rate vs 3 random bots")
     ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
-    finish(fig, ax, out / "4_agent_spread.png", conds, "Does exchange lift every agent?",
+    finish(fig, out / "4_agent_spread.png", conds, "Does exchange lift every agent?",
            f"Each dot = one agent at the last checkpoint; black bar = mean; gray line = chance; {seeds_note(conds)}",
            legend=False)
 
@@ -334,7 +334,7 @@ def fig_iters_to_threshold(conds, out, threshold):
     ax.set_xlim(-never * 0.04, never * 1.25)
     ax.grid(axis="y", visible=False)
     ax.set_xlabel(f"first evaluated iteration with mean win rate ≥ {threshold:.0%}  (hollow = never)")
-    finish(fig, ax, out / "5_iters_to_threshold.png", conds, "How soon each run reaches the target",
+    finish(fig, out / "5_iters_to_threshold.png", conds, "How soon each run reaches the target",
            f"Dot = one run; black bar = median of the runs that reached it; evaluated every 20 iterations",
            legend=False)
 
@@ -378,7 +378,7 @@ def fig_interleave_cycle(conds, out):
         ax.text(D + C / 2 - 0.5, 1.0, "central", transform=ax.get_xaxis_transform(), ha="center", va="bottom",
                 fontsize=8, color=MUTED)
     n_cycles = len(series["js_diversity"][0])
-    finish(fig, axes[0], out / "7_interleave_cycle.png", {ic: None}, f"One `{ic}` cycle, averaged",
+    finish(fig, out / "7_interleave_cycle.png", {ic: None}, f"One `{ic}` cycle, averaged",
            f"{D} independent + {C} centralised iterations; change since cycle start, mean of {n_cycles} cycles "
            f"(all seeds) with 95% CI; gray = centralised phase", legend=False)
 

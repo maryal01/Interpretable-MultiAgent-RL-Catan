@@ -42,6 +42,20 @@ def infer_dims(checkpoint_path: str) -> tuple[int, int]:
     return obs_dim, n_actions
 
 
+# ------------------------------------------------------------------ config
+CONFIG = CatanConfig(num_players=N_AGENTS, map_type="BASE", vps_to_win=8)
+
+
+def config_for(obs_dim: int, n_actions: int) -> CatanConfig:
+    """Pick trading on/off so the env's shapes match the checkpoint."""
+    for trading in (False, True):
+        cfg = CatanConfig(num_players=N_AGENTS, map_type="BASE", vps_to_win=8, trading=trading)
+        core = CatanCore(cfg)
+        if len(core.feature_names) == obs_dim and len(core.action_table) == n_actions:
+            return cfg
+    raise ValueError(f"no CatanConfig matches obs_dim={obs_dim}, n_actions={n_actions}")
+
+
 # ------------------------------------------------------------------ load policy
 def load_policy(checkpoint_path: str) -> tuple:
     """Always loads onto CPU — MPS doesn't support the vmap ops MultiAgentMLP uses."""
@@ -50,8 +64,10 @@ def load_policy(checkpoint_path: str) -> tuple:
     obs_dim, n_actions = infer_dims(checkpoint_path)
     print(f"Inferred obs_dim: {obs_dim}, n_actions: {n_actions}")
 
-    config = CatanConfig(num_players=N_AGENTS, map_type="BASE", vps_to_win=8)
-    env = make_env(seed=0, **vars(config))
+    global CONFIG
+    CONFIG = config_for(obs_dim, n_actions)
+    print(f"Env config: trading={CONFIG.trading}")
+    env = make_env(seed=0, **vars(CONFIG))
 
     policy_net = MultiAgentMLP(
         n_agent_inputs=obs_dim,
@@ -86,8 +102,7 @@ def load_policy(checkpoint_path: str) -> tuple:
 
 # ------------------------------------------------------------------ greedy action
 def greedy_action_for_agent(policy_module, obs: torch.Tensor,
-                             mask: torch.Tensor, agent_idx: int,
-                             n_actions: int) -> int:
+                             mask: torch.Tensor, agent_idx: int) -> int:
     """
     Run the policy_module (TensorDictModule wrapping MultiAgentMLP) on a single
     observation and return the greedy (argmax) action for agent_idx.
@@ -114,8 +129,7 @@ def greedy_action_for_agent(policy_module, obs: torch.Tensor,
 
 # ------------------------------------------------------------------ rollout
 def collect_decisions(
-    policy, policy_module, env, obs_dim: int, n_actions: int,
-    agent_idx: int, n_games: int,
+    policy, policy_module, env, agent_idx: int, n_games: int,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Roll out n_games full games. At every step where agent_idx is active,
@@ -140,9 +154,7 @@ def collect_decisions(
                 obs  = td[OBS][agent_idx].cpu()          # [obs_dim]
                 mask = td[ACTION_MASK][agent_idx].cpu()  # [n_actions]
 
-                greedy = greedy_action_for_agent(
-                    policy_module, obs, mask, agent_idx, n_actions
-                )
+                greedy = greedy_action_for_agent(policy_module, obs, mask, agent_idx)
                 observations.append(obs.numpy())
                 actions.append(greedy)
 
@@ -160,7 +172,7 @@ def collect_decisions(
 
 # ------------------------------------------------------------------ feature names
 def get_feature_names(obs_dim: int) -> list[str]:
-    core = CatanCore(CatanConfig(num_players=N_AGENTS, map_type="BASE", vps_to_win=8))
+    core = CatanCore(CONFIG)
     names = list(core.feature_names)
     # Pad if the checkpoint's obs is larger than the feature list we know about
     if len(names) < obs_dim:
@@ -172,7 +184,6 @@ def get_feature_names(obs_dim: int) -> list[str]:
 def distill(
     observations: np.ndarray,
     actions: np.ndarray,
-    feature_names: list[str],
     max_depth: int,
     agent_idx: int,
 ) -> DecisionTreeClassifier:
@@ -210,7 +221,7 @@ def print_analysis(
             print(f"  {rank}. {feature_names[i]:<55s}  {importances[i]:.4f}")
 
     # Most common greedy actions
-    core = CatanCore(CatanConfig(num_players=N_AGENTS, map_type="BASE", vps_to_win=8))
+    core = CatanCore(CONFIG)
     print(f"\nTop 5 most frequent greedy actions:")
     for action_idx, count in Counter(actions).most_common(5):
         if action_idx < len(core.action_table):
@@ -253,13 +264,7 @@ def main():
     args = parser.parse_args()
 
     print(f"Loading checkpoint: {args.checkpoint}")
-    policy, env, obs_dim, n_actions = load_policy(args.checkpoint)
-
-    #policy, env, obs_dim, n_actions = load_policy(args.checkpoint)
-    print(type(policy))
-    print(type(policy.module))
-    for name, mod in policy.named_children():
-        print(name, type(mod))
+    policy, env, obs_dim, _ = load_policy(args.checkpoint)
 
     # policy_module is the TensorDictModule wrapping MultiAgentMLP
     policy_module = policy.module[0]
@@ -270,7 +275,7 @@ def main():
     for agent_idx in agents_to_distill:
         print(f"\nCollecting decisions for agent {agent_idx} over {args.games} games...")
         observations, actions = collect_decisions(
-            policy, policy_module, env, obs_dim, n_actions, agent_idx, args.games
+            policy, policy_module, env, agent_idx, args.games
         )
         print(f"  Collected {len(observations)} decision points.")
 
@@ -278,7 +283,7 @@ def main():
             print(f"  Too few samples for agent {agent_idx} — skipping.")
             continue
 
-        tree = distill(observations, actions, feature_names, args.depth, agent_idx)
+        tree = distill(observations, actions, args.depth, agent_idx)
         print_analysis(tree, feature_names, actions, agent_idx)
 
 

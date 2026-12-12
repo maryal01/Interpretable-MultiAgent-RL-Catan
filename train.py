@@ -27,8 +27,6 @@ torch.manual_seed(0)
 from tqdm import tqdm
 
 from catan_env import CatanConfig, CatanEnv, SpotHead
-#from rewardfn import InitialRewardFunction
-
 from rewardfn import make_reward_fn
 
 
@@ -112,9 +110,8 @@ def train(n_iters=200, frames_per_batch=6_000, ckpt_dir="checkpoints", reward="s
         seed = seed,  # maps, turn order and dice
         bots = bots,  # e.g. ("value",): Catanatron bots at random seats in every game
         device = device,
-        #reward_fn = InitialRewardFunction(trade_weight = 0.02))  # 0 = no reward for trades
         reward_fn = make_reward_fn(reward, trade_weight=trade_weight, **extra)  # "simple", "initial" or "value"
-    )   
+    )
     check_env_specs(env)
 
     env = TransformedEnv(

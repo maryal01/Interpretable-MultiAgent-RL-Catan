@@ -80,7 +80,6 @@ ACTION = (GROUP, "action")
 ACTION_MASK = (GROUP, "action_mask")
 ACTIVE = (GROUP, "mask")
 REWARD = (GROUP, "reward")
-DONE = (GROUP, "done")
 
 ALL_COLORS = (Color.RED, Color.BLUE, Color.ORANGE, Color.WHITE)
 
