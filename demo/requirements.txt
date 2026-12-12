@@ -1,0 +1,12 @@
+# Demo server (demo/server.py). Install torch first from the CPU-only index to keep the install small:
+#   pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu && pip install -r demo/requirements.txt
+torch==2.14.0
+torchrl==0.14.1
+tensordict==0.14.3
+gymnasium>=1.0
+numpy
+catanatron @ git+https://github.com/bcollazo/catanatron.git@ecf931181b9a65bb4116a2153fb78c16f1438e00
+flask
+flask_cors
+flask_sqlalchemy
+gunicorn

@@ -1,0 +1,30 @@
+# Render blueprint for the web demo (see demo/README.md): the game server with our agent, and Catanatron's UI.
+services:
+  - type: web
+    name: catan-demo-api
+    runtime: python
+    plan: free  # 512 MB: the server peaks around 330 MB
+    buildCommand: >-
+      pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu &&
+      pip install -r demo/requirements.txt
+    # One worker: every request of a game must see the same SQLite file.
+    startCommand: gunicorn --workers 1 --threads 2 --timeout 120 --bind 0.0.0.0:$PORT demo.server:app
+    healthCheckPath: /api/players
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.13
+
+  - type: web
+    name: catan-demo-ui
+    runtime: static
+    buildCommand: >-
+      bash demo/setup_ui.sh "$PWD/catanatron-ui" &&
+      cd catanatron-ui/ui && npm run build
+    staticPublishPath: ./catanatron-ui/ui/dist
+    routes:
+      - type: rewrite  # the UI routes /games/<id> itself
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: CTRON_API_URL  # the API's public URL, e.g. https://catan-demo-api.onrender.com
+        sync: false

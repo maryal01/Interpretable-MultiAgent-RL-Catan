@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 346 400">
+  <defs><clipPath id="hex"><path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z"/></clipPath></defs>
+  <path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z" fill="#2f6fa3"/>
+  <g clip-path="url(#hex)">
+    <path d="M70,110 q15,-12 30,0 t30,0 t30,0" fill="none" stroke="#5d95c4" stroke-width="6"/>
+    <path d="M190,120 q15,-12 30,0 t30,0 t30,0" fill="none" stroke="#5d95c4" stroke-width="6"/>
+    <path d="M120,150 q15,-12 30,0 t30,0 t30,0" fill="none" stroke="#5d95c4" stroke-width="6"/>
+    <path d="M60,290 q15,-12 30,0 t30,0 t30,0" fill="none" stroke="#5d95c4" stroke-width="6"/>
+    <path d="M200,300 q15,-12 30,0 t30,0 t30,0" fill="none" stroke="#5d95c4" stroke-width="6"/>
+    <path d="M120,335 q15,-12 30,0 t30,0 t30,0" fill="none" stroke="#5d95c4" stroke-width="6"/>
+  </g>
+  <path d="M173,6 L340,102.5 L340,297.5 L173,394 L6,297.5 L6,102.5 Z" fill="none" stroke="#151313" stroke-width="12" stroke-linejoin="round"/>
+</svg>
